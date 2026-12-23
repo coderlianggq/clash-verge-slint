@@ -1,0 +1,832 @@
+import { ListView, LineEdit, TextEdit, ScrollView, Palette } from "std-widgets.slint";
+
+export struct Row { key: string, title: string, detail: string, badge: string, value: string, state: int, kind: string }
+export struct NodeLine { start: int, count: int, selectable: bool }
+export struct Site { name: string, result: string, url: string, custom: bool }
+export struct Shortcut { group: string, node: string, selected: bool }
+export component Tray inherits SystemTrayIcon {
+    icon: @image-url("../assets/32x32.png");
+    tooltip: "Clash Verge Slint";
+    in property <bool> online;
+    in property <bool> system-on;
+    in property <bool> tun;
+    in property <string> mode;
+    in property <[Shortcut]> shortcuts;
+    callback action(string,string,string);
+    clicked => {root.action("open","","");}
+    Menu {
+        MenuItem { title: "打开 Clash Verge Slint"; activated => { root.action("open","",""); } }
+        MenuSeparator {}
+        MenuItem { title: root.online ? "停止内核" : "启动内核"; activated => { root.action("power","",""); } }
+        MenuItem { title: "系统代理"; checked: root.system-on; activated => { root.action("system","",""); } }
+        MenuItem { title: root.tun ? "关闭虚拟网卡" : "虚拟网卡设置…"; checked: root.tun; enabled: root.online; activated => { if root.tun { root.action("tun-stop","",""); } else { root.action("open","7",""); } } }
+        Menu { title: "代理模式";
+            MenuItem { title:"规则"; checked: root.mode == "rule"; enabled:root.online; activated => {root.action("mode","rule","");} }
+            MenuItem { title:"全局"; checked: root.mode == "global"; enabled:root.online; activated => {root.action("mode","global","");} }
+            MenuItem { title:"直连"; checked: root.mode == "direct"; enabled:root.online; activated => {root.action("mode","direct","");} }
+        }
+        Menu { title: "切换节点";
+            for item in root.shortcuts: MenuItem { title:item.node; checked:item.selected; activated => {root.action("select",item.group,item.node);} }
+            MenuItem { title: "全部代理组…"; activated => {root.action("open","1","");} }
+        }
+        MenuItem { title: "更新当前订阅"; activated => {root.action("update","","");} }
+        MenuSeparator {}
+        MenuItem { title: "退出 Clash Verge Slint"; activated => {root.action("quit","","");} }
+    }
+}
+
+global C {
+    in-out property <bool> dark;
+    out property <color> bg: dark ? #1e2027 : #f0f2f5;
+    out property <color> rail: dark ? #2e3140 : #f8f9fb;
+    out property <color> card: dark ? #262a36 : #ffffff;
+    out property <color> ink: dark ? #f2f4fa : #172030;
+    out property <color> sub: dark ? #a2adbf : #697587;
+    out property <color> line: dark ? #3b404e : #e3e7ed;
+    out property <color> hover: dark ? #343946 : #edf1f8;
+    out property <color> primary: dark ? #65adff : #316ef3;
+    out property <color> soft: dark ? #253d64 : #e1ebff;
+    out property <color> good: dark ? #58d3a0 : #159768;
+    out property <color> accent: dark ? #2694ff : #2169dd;
+    out property <color> tile: dark ? #29344a : #edf4ff;
+    out property <color> amber: dark ? #ffb44d : #b46908;
+    out property <color> warn: dark ? #ff8480 : #cc4649;
+}
+component Label inherits Text {
+    color:C.ink; font-size:14px; vertical-alignment:center; overflow: elide;
+}
+component Note inherits Label { color:C.sub; font-size:12px; }
+component Heading inherits Label {font-size:16px; font-weight:650;}
+component Card inherits Rectangle {
+    background: C.card; border-radius: 11px; border-width: 1px; border-color: C.line;
+}
+component Btn inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> active:true;
+    callback pressed();
+    accessible-role:button; accessible-label:label; accessible-action-default => {if(root.active){root.pressed();}}
+    min-height:32px; preferred-height:32px; width:max(54px, t.preferred-width + 24px);
+    Rectangle {height:32px;
+    border-radius:6px;
+    opacity: root.active ? 1 : 0.42;
+    background: tap.pressed ? C.soft : root.primary ? (tap.has-hover ? #215fdf : #3475f7) : tap.has-hover ? C.hover : C.card;
+    border-color: root.primary ? transparent : C.line; border-width:1px;
+    t := Text { text:root.label; font-weight:550; font-size:13px; vertical-alignment:center; horizontal-alignment:center;
+        color:root.primary && !tap.pressed ? white : root.danger ? C.warn : C.primary; }
+    tap := TouchArea {enabled:root.active; mouse-cursor:pointer; clicked => {root.pressed();}}
+    }
+}
+component Toggle inherits Rectangle {
+    in property <bool> on;
+    callback pressed();
+    width:39px; min-height:23px; preferred-height:23px;
+    Rectangle {height:23px; border-radius:12px;
+    background: root.on ? #377af5 : C.dark ? #535a66 : #c8cfda;
+    Rectangle { x:root.on ? 18px : 3px; y:3px; width:17px; height:17px; border-radius:10px; background:white; animate x { duration:120ms; } }
+    TouchArea { mouse-cursor:pointer; clicked => {root.pressed();} }
+    }
+}
+component Setting inherits Rectangle {
+    in property <string> label;
+    in property <string> detail;
+    in property <bool> on;
+    callback pressed();
+    height:54px;
+    HorizontalLayout { spacing:14px;
+        VerticalLayout {
+            Label {text:root.label; font-weight:550;}
+            if root.detail!="":Note {text:root.detail;}
+        }
+        Toggle {on:root.on; pressed => {root.pressed();}}
+    }
+}
+component Nav inherits Rectangle {
+    in property <image> symbol;
+    in property <string> label;
+    in property <bool> active;
+    callback select();
+    height:44px; border-radius:9px; background:active ? C.soft : area.has-hover ? C.hover : transparent;
+    Image {source:root.symbol; width:23px; height:23px; x:16px;}
+    Label { x:64px; width:parent.width - 74px; text:root.label; font-size:15px; font-weight:root.active ? 700 : 520; color:root.active ? C.primary : C.ink; }
+    area := TouchArea {mouse-cursor:pointer; clicked => {root.select();}}
+}
+component Modes inherits Rectangle {
+    in property <string> mode;
+    in property <bool> online;
+    callback pick(string);
+    background:C.bg; border-radius:7px; height:34px; min-width:168px;
+    HorizontalLayout { padding:3px; spacing:2px;
+        for opt in [{name:"规则", key:"rule"},{name:"全局",key:"global"},{name:"直连",key:"direct"}] : Rectangle {
+            background: root.mode == opt.key ? #3475f7 : mt.has-hover ? C.hover : transparent; border-radius:5px;
+            Label {text:opt.name; color:root.mode == opt.key ? white : C.sub; horizontal-alignment:center; font-size:13px; font-weight:550;}
+            mt := TouchArea {mouse-cursor:pointer; clicked => {root.pick(opt.key);}}
+        }
+    }
+}
+component Metric inherits Rectangle {
+    in property <string> label;
+    in property <string> val;
+    in property <color> tint:C.ink;
+    VerticalLayout { spacing:6px;
+        Note {text:root.label;}
+        Heading {text:root.val; color:root.tint; font-size:18px;}
+    }
+}
+component Chart inherits Rectangle {
+    in property <string> up;
+    in property <string> down;
+    clip:true;
+    for i in 4: Rectangle {y: (parent.height - 1px) * i / 3; height:1px; background:C.line;}
+    Path { width:100%; height:100%; viewbox-width:600; viewbox-height:100; fit:ImageFit.fill; commands:root.up; stroke:#f59e4a; stroke-width:1.6px; }
+    Path { width:100%; height:100%; viewbox-width:600; viewbox-height:100; fit:ImageFit.fill; commands:root.down; stroke:C.primary; stroke-width:2px; }
+}
+global Symbols {
+    out property <string> refresh:"M20 4 L20 10 L14 10 M20 10 C18 1 5 2 4 11 C3 21 16 24 20 14";
+    out property <string> speed:"M2 9 C7 4 17 4 22 9 M6 13 C9 10 15 10 18 13 M12 18 L16 5 M11 18 A1 1 0 1 0 13 18 A1 1 0 1 0 11 18";
+    out property <string> pin:"M12 21 C9 17 5 13 5 9 A7 7 0 1 1 19 9 C19 13 15 17 12 21 Z M9.5 9 A2.5 2.5 0 1 0 14.5 9 A2.5 2.5 0 1 0 9.5 9";
+    out property <string> chip:"M5 5 H19 V19 H5 Z M9 9 H15 V15 H9 Z M8 2 V5 M12 2 V5 M16 2 V5 M8 19 V22 M12 19 V22 M16 19 V22 M2 8 H5 M2 12 H5 M2 16 H5 M19 8 H22 M19 12 H22 M19 16 H22";
+    out property <string> circle:"M3 12 A9 9 0 1 0 21 12 A9 9 0 1 0 3 12 Z";
+    out property <string> info:circle + " M12 11 V17 M12 7 V9";
+    out property <string> globe:circle + " M3 12 H21 M12 3 C7 6 7 18 12 21 C17 18 17 6 12 3 Z";
+    out property <string> settings:"M10 2 H14 L15 5 L17 6 L20 5 L22 9 L20 11 V13 L22 15 L20 19 L17 18 L15 19 L14 22 H10 L9 19 L7 18 L4 19 L2 15 L4 13 V11 L2 9 L4 5 L7 6 L9 5 Z M9 12 A3 3 0 1 0 15 12 A3 3 0 1 0 9 12";
+    out property <string> eye:"M2 12 C7 3 17 3 22 12 C17 21 7 21 2 12 Z M9 12 A3 3 0 1 0 15 12 A3 3 0 1 0 9 12";
+    out property <string> plus:"M12 4 V20 M4 12 H20";
+    out property <string> cross:"M6 6 L18 18 M18 6 L6 18";
+    out property <string> check:"M5 12 L10 17 L19 7";
+}
+component Glyph inherits Path {
+    in property <string> shape;
+    in property <color> tint:C.ink;
+    viewbox-width:24;viewbox-height:24;commands:root.shape;stroke:root.tint;stroke-width:2px;fill:transparent;
+}
+component IconAction inherits Rectangle {
+    in property <string> label;
+    in property <string> shape;
+    in property <color> tint:C.ink;
+    in property <bool> outline;
+    in property <bool> active:true;
+    callback pressed();
+    accessible-role:button; accessible-label:root.label;
+    accessible-action-default=>{if root.active {root.pressed();}}
+    opacity:root.active ? 1 : 0.45;
+    border-radius:self.height / 2;
+    border-width:1px;
+    border-color:root.outline ? root.tint.with-alpha(0.65) : transparent;
+    background:hit.pressed ? C.soft : hit.has-hover ? C.hover : transparent;
+    Glyph {shape:root.shape;tint:hit.has-hover ? C.accent : root.tint;width:60%;height:60%;}
+    hit:=TouchArea {enabled:root.active;mouse-cursor:pointer;clicked=>{root.pressed();}}
+}
+component PanelHead inherits Rectangle {
+    in property <string> title;
+    in property <string> shape;
+    in property <color> tint:C.accent;
+    y:0px;height:55px;
+    Rectangle {x:14px;width:36px;height:36px;border-radius:8px;background:root.tint.with-alpha(0.13);
+        Glyph {width:23px;height:23px;shape:root.shape;tint:root.tint;}
+    }
+    Heading {x:62px;width:parent.width - 162px;text:root.title;}
+    Rectangle {y:54px;height:1px;background:C.line;}
+}
+component InfoLine inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <color> tint:C.ink;
+    in property <bool> last;
+    HorizontalLayout {spacing:10px;
+        Label {text:root.label;font-size:13px;color:C.sub;}
+        Label {text:root.value=="" ? "—" : root.value;horizontal-alignment:right;horizontal-stretch:1;color:root.tint;font-size:13px;font-weight:550;}
+    }
+    if !root.last:Rectangle {height:1px;y:parent.height - 1px;background:C.line;}
+}
+component SiteTile inherits Rectangle {
+    in property <Site> site;
+    in property <bool> active;
+    callback test();
+    callback remove();
+    border-radius:9px;background:tap.has-hover ? C.soft : C.tile;
+    if !root.site.custom && (root.site.name=="Apple" || root.site.name=="GitHub"):Image {
+        y:9px; width:35px;height:35px;
+        source:root.site.name=="Apple" ? @image-url("test/apple.svg") : @image-url("test/github.svg");
+        colorize:C.ink;
+    }
+    if !root.site.custom && (root.site.name=="Google" || root.site.name=="YouTube"):Image {
+        y:10px;width:33px;height:33px;
+        source:root.site.name=="Google" ? @image-url("test/google.svg") : @image-url("test/youtube.svg");
+    }
+    if root.site.custom || (root.site.name!="Apple" && root.site.name!="GitHub" && root.site.name!="Google" && root.site.name!="YouTube"):Glyph {
+        y:11px;width:30px;height:30px;shape:Symbols.globe;tint:C.accent;
+    }
+    Label {y:45px;height:20px;width:parent.width - 10px;text:root.site.name;horizontal-alignment:center;color:C.sub;}
+    Rectangle {height:1px;y:70px;width:68%;background:C.sub.with-alpha(0.3);}
+    Label {y:72px;height:28px;font-size:13px;font-weight:550;
+        text:root.site.result=="" ? "测试" : root.site.result;horizontal-alignment:center;
+        color:root.site.result=="失败" || root.site.result=="超时" ? C.warn : root.site.result.ends-with("ms") ? C.good : C.primary;
+    }
+    tap:=TouchArea {y:root.site.custom ? 24px : 0px;height:parent.height - self.y;
+        enabled:root.active;mouse-cursor:pointer;clicked=>{root.test();}}
+    if root.site.custom:IconAction {x:parent.width - 24px;y:0px;width:24px;height:24px;shape:Symbols.cross;tint:C.sub;label:"移除网站";pressed=>{root.remove();}}
+}
+component UnlockTile inherits Card {
+    in property <Row> item;
+    in property <bool> active;
+    callback test();
+    private property <int> status:root.item.state;
+    private property <color> status-ink:root.status==1 ? #082918 : root.status==2 || root.status==3 ? white : root.status==4 ? #372200 : C.sub;
+    border-radius:7px;
+    Label {x:12px;y:10px;width:parent.width - 60px;height:30px;text:root.item.title;font-size:15px;font-weight:650;}
+    IconAction {x:parent.width - 43px;y:10px;width:32px;height:32px;outline:true;shape:Symbols.refresh;label:"重测 " + root.item.title;
+        active:root.active && root.status!=3;tint:C.accent;pressed=>{root.test();}}
+    result:=Rectangle {
+        x:12px;y:44px;height:24px;
+        width:min(parent.width - (root.item.badge=="" ? 24px : 100px),status-text.preferred-width + 36px);
+        border-radius:12px;background:root.status==1 ? #38d370 : root.status==2 ? #eb4443 : root.status==3 ? #2877df : root.status==4 ? #ffbf53 : C.hover;
+        Glyph {x:5px;width:17px;height:17px;tint:root.status-ink;
+            shape:Symbols.circle + (root.status==1 ? " M7 12 L10 15 L17 8" : root.status==2 ? " M8 8 L16 16 M8 16 L16 8" : " M12 6 V12 L16 14");}
+        status-text:=Label {x:26px;width:parent.width - 34px;text:root.item.value=="" ? "未测试" : root.item.value;
+            color:root.status-ink;font-size:12px;font-weight:650;}
+    }
+    if root.item.badge!="":Rectangle {
+        x:result.x + result.width + 7px;y:44px;width:min(region.preferred-width + 16px, parent.width - self.x - 10px);
+        height:24px;border-color:C.accent;border-width:1px;border-radius:12px;
+        region:=Label {width:parent.width - 10px;text:root.item.badge;color:C.primary;font-size:12px;horizontal-alignment:center;}
+    }
+    Rectangle {width:parent.width - 22px;y:80px;height:1px;background:C.sub.with-alpha(0.28);}
+    Note {y:81px;height:25px;width:parent.width - 22px;text:root.item.detail;horizontal-alignment:right;font-size:11px;}
+}
+
+component GroupHead inherits Card {
+    in property <Row> item;
+    in property <bool> current;
+    in property <bool> expandable;
+    in property <bool> testable;
+    callback toggle();
+    callback test-group();
+    private property <bool> expanded:root.item.state==3;
+    border-radius:8px;
+    background:tap.has-hover ? C.hover : C.card;
+    Rectangle {x:13px;width:34px;height:34px;border-radius:8px;background:C.tile;
+        Image {source:@image-url("../assets/itemicon/proxies.svg");width:21px;height:21px;}
+    }
+    HorizontalLayout {x:0px;width:parent.width - 140px;padding-left:59px;padding-right:6px;spacing:14px;
+        VerticalLayout {padding-top:8px;padding-bottom:8px;spacing:2px;horizontal-stretch:1;
+            Label {text:root.item.title;font-weight:650;font-size:15px;}
+            Note {text:root.item.detail=="" ? root.item.badge : root.item.badge + "  ·  当前 " + root.item.detail;}
+        }
+        if root.current:Rectangle {width:64px;
+            Rectangle {height:23px;background:C.tile;border-radius:6px;
+                Note {text:"当前组";color:C.primary;horizontal-alignment:center;font-weight:600;}
+            }
+        }
+        Note {text:root.item.value;}
+    }
+    tap:=TouchArea {x:0px;width:parent.width - 140px;mouse-cursor:pointer;enabled:root.expandable;clicked=>{root.toggle();}}
+    Btn {x:parent.width - 133px;height:32px;label:"整组测速";active:root.testable;pressed=>{root.test-group();}}
+    if root.expandable:IconAction {
+        x:parent.width - 43px;width:32px;height:32px;label:root.expanded ? "折叠代理组" : "展开代理组";
+        shape:root.expanded ? "M5 15 L12 8 L19 15" : "M5 9 L12 16 L19 9";tint:C.sub;
+        pressed=>{root.toggle();}
+    }
+}
+component NodeTile inherits Card {
+    in property <Row> item;
+    in property <bool> selectable;
+    in property <bool> testable;
+    callback select();
+    callback test();
+    private property <bool> selected:root.item.state==1;
+    private property <float> ms:root.item.badge.to-float();
+    private property <color> delay-color:root.item.badge=="" ? C.sub : root.ms<0 || root.ms>=500 ? C.warn : root.ms>=200 ? C.amber : C.good;
+    border-color:root.selected ? C.accent : choose.has-hover ? C.primary : C.line;
+    background:root.selected ? C.tile : choose.has-hover ? C.hover : C.card;
+    border-width:root.selected ? 2px : 1px;border-radius:8px;
+    Rectangle {x:11px;y:13px;width:17px;height:17px;border-radius:9px;
+        border-width:1px;border-color:root.selected ? C.accent : C.sub;
+        background:root.selected ? C.accent : transparent;
+        if root.selected:Glyph {shape:Symbols.check;tint:white;width:14px;height:14px;stroke-width:2.5px;}
+        if !root.selectable && !root.selected:Rectangle {width:7px;height:7px;border-radius:4px;background:C.sub;}
+    }
+    node-name:=Label {x:34px;y:10px;height:22px;width:parent.width - 46px;text:root.item.title;
+        font-size:14px;font-weight:root.selected ? 700 : 550;color:root.selected ? C.primary : C.ink;}
+    HorizontalLayout {x:12px;y:39px;height:23px;width:parent.width - 75px;spacing:7px;
+        Note {text:root.item.detail;horizontal-stretch:1;}
+        Label {text:root.item.value=="" ? "未测" : root.item.value;color:root.delay-color;font-size:12px;font-weight:600;}
+    }
+    // The lower right area stays reserved for testing even while the button is disabled.
+    choose:=TouchArea {x:0px;y:0px;width:parent.width - 60px;height:parent.height;
+        enabled:root.selectable && !root.selected;mouse-cursor:pointer;clicked=>{root.select();}}
+    TouchArea {x:parent.width - 60px;y:0px;width:60px;height:33px;
+        enabled:root.selectable && !root.selected;mouse-cursor:pointer;clicked=>{root.select();}}
+    Rectangle {x:parent.width - 58px;y:37px;height:27px;width:49px;border-radius:6px;
+        background:latency.has-hover ? C.soft : C.primary.with-alpha(0.09);opacity:root.testable ? 1 : 0.5;
+        Note {text:"测速";horizontal-alignment:center;font-weight:600;color:C.primary;}
+        latency:=TouchArea {enabled:root.testable;mouse-cursor:pointer;clicked=>{root.test();}}
+    }
+    if node-name.preferred-width>node-name.width:Tooltip {text:@markdown("\{root.item.title}");}
+}
+
+export component App inherits Window {
+    title:"Clash Verge Slint"; icon:@image-url("../assets/128x128.png");
+    preferred-width:1010px; preferred-height:720px; min-width:864px; min-height:650px;
+    background:C.bg;
+    in-out property <int> page;
+    in-out property <bool> dark <=> C.dark;
+    in property <bool> online;
+    in property <bool> system-on;
+    in property <bool> tun;
+    in property <string> app-version;
+    in property <bool> windows-tun;
+    in property <bool> sort-delay;
+    in property <[NodeLine]> lines-wide;
+    in property <[NodeLine]> lines-narrow;
+    in property <[Site]> sites;
+    in property <bool> site-testing;
+    in property <string> ip-address;
+    in property <string> ip-location;
+    in property <string> ip-isp;
+    in property <string> ip-country;
+    in property <string> ip-code;
+    in property <string> ip-asn;
+    in property <string> ip-org;
+    in property <string> ip-timezone;
+    in property <string> ip-coordinates;
+    in property <int> ip-countdown;
+    in property <string> ip-error;
+    in property <bool> ip-auto;
+    in property <bool> ip-loading;
+    in property <string> service-mode;
+    in property <string> os-info;
+    in property <string> uptime;
+    in property <string> rule-count;
+    in property <string> theme-mode:"system";
+    private property <bool> reveal-ip;
+    changed ip-address => { root.reveal-ip=false; }
+    private property <bool> adding-site;
+    private property <string> site-name;
+    private property <string> site-url;
+    private property <length> home-height:116px + 142px + 190px + 292px + 278px + 4 * 12px;
+    private property <length> home-offset;
+    public function show-info() { root.home-offset=min(0px,root.height - 62px - 10px - 18px - root.home-height); }
+    public function show-top() { root.home-offset=0px; }
+    changed page => { root.reveal-ip=false; root.adding-site=false; root.show-top(); }
+    in property <bool> recovery;
+    in property <bool> silent;
+    init => {Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;}
+    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    in property <bool> resume;
+    in property <bool> autostart;
+    in property <bool> auto-update;
+    in property <string> version;
+    in property <string> active-name;
+    in property <string> current-node;
+    in property <string> group-name;
+    in property <string> mode;
+    in property <string> up:"—";
+    in property <string> down:"—";
+    in property <string> memory:"—";
+    in property <string> connections:"—";
+    in property <string> total-up:"—";
+    in property <string> total-down:"—";
+    in property <string> chart-up:"M 0 99 L 600 99";
+    in property <string> chart-down:"M 0 99 L 600 99";
+    in property <string> port;
+    in property <string> controller;
+    in-out property <string> new-port;
+    in-out property <string> new-controller;
+    in-out property <string> notice;
+    in-out property <bool> error;
+    in-out property <string> query;
+    in-out property <string> source-url;
+    in-out property <string> edit-id;
+    in-out property <string> body;
+    in-out property <string> confirm-id;
+    in-out property <string> confirm-kind;
+    in-out property <string> confirm-text;
+    in property <string> empty-text;
+    in-out property <[Row]> rows;
+    in property <bool> paused;
+    in property <bool> testing;
+    callback action(string,string,string);
+    function go(tab:int) {
+        root.page=tab; root.rows=[]; root.query=""; root.notice="";
+        if tab==0 { root.show-top(); }
+        root.new-port=root.port; root.new-controller=root.controller;
+        root.action("page",tab,"");
+    }
+    function ask(op:string,key:string,desc:string) {root.confirm-kind=op; root.confirm-id=key; root.confirm-text=desc;}
+    function power() {
+        if root.online {root.ask("power","","停止内核会中断当前代理连接，确定继续？");}
+        else if root.active-name=="" { root.go(2); }
+        else {root.action("power","","");}
+    }
+    function sys() {
+        if root.recovery || root.system-on {root.action("system","","");}
+        else if root.online {root.ask("system","","将系统代理切换到 127.0.0.1:" + root.port + "，关闭时恢复原设置。");}
+        else {root.notice="请先启动内核";root.error=true;}
+    }
+    function vpn() {
+        if root.tun { root.action("tun-stop","",""); }
+        else if root.online && root.windows-tun {root.action("tun-start","","");}
+        else if root.online {root.ask("tun-start","","开启虚拟网卡将改变系统路由，需要相应的系统权限。确定继续？");}
+        else {root.notice="请先启动内核";root.error=true;}
+    }
+    private property <[string]> titles:["首页","代理组","订阅","连接","规则","日志","延迟测试","设置","解锁测试","代理集合","规则集合"];
+    HorizontalLayout {
+        Rectangle { width:188px; background:C.rail;
+            Rectangle { x:parent.width - 1px; width:1px; background:C.line; }
+            VerticalLayout { padding-left:12px; padding-right:12px; padding-bottom:17px; spacing:5px;
+                Rectangle {height:66px;
+                    Image {x:7px; source:@image-url("../assets/128x128.png"); width:31px;height:31px;}
+                    Label {x:46px; y:12px; width:116px; height:24px; text:"Clash Verge"; font-size:18px; font-weight:750;}
+                    Label {x:47px; y:36px; width:116px; height:18px; text:"Slint"; font-size:13px; font-weight:650; color:C.primary;}
+                }
+                Nav {symbol:@image-url("../assets/itemicon/home.svg"); label:"首  页";active:root.page==0;select=>{root.go(0);}}
+                Nav {symbol:@image-url("../assets/itemicon/proxies.svg"); label:"代  理";active:root.page==1 || root.page==9;select=>{root.go(1);}}
+                Nav {symbol:@image-url("../assets/itemicon/profiles.svg"); label:"订  阅";active:root.page==2;select=>{root.go(2);}}
+                Nav {symbol:@image-url("../assets/itemicon/connections.svg"); label:"连  接";active:root.page==3;select=>{root.go(3);}}
+                Nav {symbol:@image-url("../assets/itemicon/rules.svg"); label:"规  则";active:root.page==4 || root.page==10;select=>{root.go(4);}}
+                Nav {symbol:@image-url("../assets/itemicon/logs.svg"); label:"日  志";active:root.page==5;select=>{root.go(5);}}
+                Nav {symbol:@image-url("../assets/itemicon/unlock.svg"); label:"测  试";active:root.page==6 || root.page==8;select=>{root.go(8);}}
+                Nav {symbol:@image-url("../assets/itemicon/settings.svg"); label:"设  置";active:root.page==7;select=>{root.go(7);}}
+                Rectangle {vertical-stretch:1;}
+                Chart {height:48px; up:root.chart-up; down:root.chart-down;}
+                for m in [{k:"↑  上传",v:root.up,c:#ef974d},{k:"↓  下载",v:root.down,c:C.primary},{k:"内核占用",v:root.memory,c:C.ink}]:HorizontalLayout {
+                    height:22px; Note {text:m.k;} Label {text:m.v; color:m.c; horizontal-alignment:right; font-size:12px;}
+                }
+            }
+        }
+        VerticalLayout { padding-left:18px; padding-right:18px; padding-bottom:18px; spacing:10px;
+            HorizontalLayout {height:62px; spacing:10px; padding-top:6px;
+                Heading {text:root.titles[root.page];font-size:21px; horizontal-stretch:1;}
+                if root.page==1:Btn {label:root.sort-delay ? "订阅排序" : "延迟排序";primary:root.sort-delay;
+                    pressed=>{root.action("sort-delay","","");}}
+                if root.page==1 || root.page==9:Btn {label:root.page==1 ? "代理集合" : "代理组";pressed=>{root.go(root.page==1 ? 9 : 1);}}
+                if root.page==4 || root.page==10:Btn {label:root.page==4 ? "规则集合" : "规则";pressed=>{root.go(root.page==4 ? 10 : 4);}}
+                if root.page==1: Rectangle {width:192px; Modes {width:192px; mode:root.mode; online:root.online; pick(k)=>{root.action("mode",k,"");}} }
+                if root.page==0: Rectangle {width:64px;
+                    Rectangle { x:0px; width:8px;height:8px; border-radius:5px; background:root.online ? C.good : C.sub;}
+                    Label {x:15px; width:48px; text:root.online ? "运行中" : "未启动";color:root.online ? C.good : C.sub;font-size:13px;}
+                }
+                if root.page==0: Btn {label:"轻量模式";pressed=>{root.action("hide","","");}}
+                if root.page==0: Btn {label:root.online ? "停止内核" : root.active-name=="" ? "导入配置" : "启动内核"; primary:!root.online; pressed=>{root.power();}}
+                if root.page==2: Btn {label:"迁移原版配置";pressed=>{root.ask("migrate","","选择 Clash Verge Rev 配置目录里的 profiles.yaml。只复制本地配置和订阅信息，原文件保持不变。");}}
+                if root.page==2: Btn {label:"本地文件"; pressed=>{root.action("file","","");}}
+                if root.page==2: Btn {label:"更新全部";pressed=>{root.action("update-all","","");}}
+                if root.page==3: Btn {label:"关闭全部"; danger:true;active:root.online;pressed=>{root.ask("disconnect-all","","确定关闭所有活动连接？");}}
+                if root.page==5: Btn {label:root.paused ? "继续" : "暂停";pressed=>{root.action("pause","","");}}
+                if root.page==5: Btn {label:"清空";pressed=>{root.action("clear","","");}}
+                if root.page==6 || root.page==8: Btn {label:root.page==6 ? "解锁测试" : "延迟测试";pressed=>{root.go(root.page==6 ? 8 : 6);}}
+                if root.page==6 || root.page==8: Btn {label:root.testing ? "停止测试" : "测试全部";primary:true;active:root.online;pressed=>{root.action("test-all","","");}}
+                if root.page==7: Btn {label:"打开配置目录";pressed=>{root.action("folder","","");}}
+                if root.page>0 && root.page!=7 && root.page!=8: Btn {label:"刷新";pressed=>{root.action("refresh","","");}}
+            }
+            if root.page==0: home:=ScrollView {
+                horizontal-scrollbar-policy:always-off;
+                content-width:self.visible-width;
+                content-height:root.home-height;
+                content-y <=> root.home-offset;
+                private property <length> half:(self.visible-width - 22px) / 2;
+                VerticalLayout {x:0px;y:0px;width:home.visible-width - 10px;height:home.content-height;spacing:12px;
+                HorizontalLayout {spacing:12px;
+                    for block[i] in [{k:"当前配置",v:root.active-name=="" ? "尚未导入配置" : root.active-name, sub:root.active-name=="" ? "添加本地 YAML 或订阅链接" : "管理订阅和本地文件", pic:@image-url("../assets/itemicon/profiles.svg")},
+                        {k:"当前节点",v:root.current-node=="" ? "暂无节点" : root.current-node,sub:root.group-name=="" ? "启动内核后查看代理组" : root.group-name,pic:@image-url("../assets/itemicon/proxies.svg")}]:Card {
+                        height:116px; width:home.half;
+                        background:card-tap.has-hover ? C.hover : C.card;
+                        VerticalLayout {padding:16px;spacing:5px;
+                            HorizontalLayout {height:21px;spacing:7px;
+                                Image {source:block.pic; width:20px;height:20px;} Note {text:block.k;horizontal-stretch:1;} Label {text:"›";color:C.sub;font-size:21px;}
+                            }
+                            Heading {text:block.v; font-size:18px;}
+                            Note {text:block.sub;}
+                        }
+                        card-tap:=TouchArea {mouse-cursor:pointer; clicked=>{root.go(i==0 ? 2 : 1);}}
+                    }
+                }
+                HorizontalLayout {spacing:12px;
+                    Card {height:142px;width:home.half;
+                        VerticalLayout {padding:16px;spacing:7px;
+                            Heading {text:"网络设置";}
+                            HorizontalLayout {Label {text:"系统代理";}Toggle {on:root.system-on;pressed=>{root.sys();}}}
+                            HorizontalLayout {Label {text:"虚拟网卡模式";}Toggle {on:root.tun;pressed=>{root.vpn();}}}
+                        }
+                    }
+                    Card {height:142px;width:home.half;
+                        VerticalLayout {padding:16px;spacing:9px;
+                            Heading {text:"代理模式";}
+                            Modes {mode:root.mode;online:root.online;pick(k)=>{root.action("mode",k,"");}}
+                            Note {text:!root.online ? "启动内核后可切换模式" : root.mode=="rule" ? "根据规则自动选择连接方式" : root.mode=="direct" ? "所有请求直接连接" : "所有请求使用全局代理组";}
+                        }
+                    }
+                }
+                Card {height:190px;
+                    VerticalLayout {padding:16px;spacing:9px;
+                        HorizontalLayout {height:24px;spacing:14px;
+                            Heading {text:"流量统计";horizontal-stretch:1;}
+                            Note {text:"最近 60 秒";}
+                        }
+                        HorizontalLayout {height:47px;spacing:12px;
+                            Metric {label:"上传速率";val:root.up;tint:#ef974d;}
+                            Metric {label:"下载速率";val:root.down;tint:C.primary;}
+                            Metric {label:"活动连接";val:root.connections;}
+                            Metric {label:"内核占用";val:root.memory;}
+                        }
+                        Chart {vertical-stretch:1;up:root.chart-up;down:root.chart-down;}
+                        HorizontalLayout { height:18px;spacing:12px;
+                            Note {text:"累计上传   " + root.total-up; color:#e88c3c;}
+                            Note {text:"累计下载   " + root.total-down;color:C.primary;horizontal-alignment:right;}
+                        }
+                    }
+                }
+                HorizontalLayout {height:292px;spacing:12px;
+                    Card {width:home.half;
+                        PanelHead {title:"网站测试";shape:Symbols.speed;}
+                        IconAction {x:parent.width - 84px;y:11px;width:32px;height:32px;shape:Symbols.speed;label:"测试全部网站";
+                            active:root.online && !root.site-testing;pressed=>{root.action("site-all","","");}}
+                        IconAction {x:parent.width - 48px;y:11px;width:32px;height:32px;shape:Symbols.plus;label:"添加网站";
+                            active:!root.site-testing;pressed=>{root.site-name="";root.site-url="";root.adding-site=true;}}
+                        site-grid:=ScrollView {
+                            x:14px;y:68px;width:parent.width - 20px;height:211px;
+                            horizontal-scrollbar-policy:always-off;
+                            content-width:self.visible-width;
+                            content-height:max(self.visible-height,ceil(root.sites.length / 3) * 110px - 9px);
+                            private property <length> tile-width:(self.visible-width - 26px) / 3;
+                            for entry[i] in root.sites:SiteTile {
+                                x:mod(i,3) * (site-grid.tile-width + 9px);
+                                y:floor(i / 3) * 110px;
+                                width:site-grid.tile-width;height:101px;
+                                site:entry;active:root.online && !root.site-testing;
+                                test=>{root.action("site-test",entry.url,"");}
+                                remove=>{root.ask("site-remove",entry.url,"从网站测试中移除「" + entry.name + "」？");}
+                            }
+                        }
+                    }
+                    Card {width:home.half;
+                        PanelHead {title:"IP 信息";shape:Symbols.pin;}
+                        IconAction {x:parent.width - 48px;y:11px;width:32px;height:32px;shape:Symbols.refresh;label:"刷新 IP 信息";
+                            active:root.online && !root.ip-loading;pressed=>{root.action("ip-refresh","","");}}
+                        if root.ip-address=="" || root.ip-error!="":Rectangle {
+                            x:16px;y:56px;width:parent.width - 32px;height:183px;
+                            VerticalLayout {alignment:center;spacing:12px;
+                                Label {text:!root.online ? "启动内核后可查询出口 IP" : root.ip-loading ? "正在查询出口 IP…" :
+                                    root.ip-error!="" ? root.ip-error : "查询当前出口的网络服务商和位置";
+                                    wrap:word-wrap;font-size:13px;horizontal-alignment:center;color:root.ip-error!="" ? C.warn : C.sub;}
+                                if root.online && !root.ip-loading:HorizontalLayout {alignment:center;
+                                    Btn {label:root.ip-error=="" ? "查询 IP" : "重新查询";pressed=>{root.action("ip-refresh","","");}}
+                                }
+                            }
+                        }
+                        if root.ip-address!="" && root.ip-error=="":VerticalLayout {
+                            x:16px;y:63px;width:parent.width - 32px;height:174px;spacing:2px;
+                            HorizontalLayout {height:25px;spacing:8px;
+                                if root.ip-code!="":Rectangle {width:36px;border-radius:6px;background:C.soft;
+                                    Label {text:root.ip-code;font-weight:650;font-size:12px;horizontal-alignment:center;color:C.primary;}}
+                                Label {text:root.ip-country;horizontal-stretch:1;font-weight:650;}
+                                Note {text:root.ip-asn;}
+                            }
+                            HorizontalLayout {height:31px;spacing:8px;
+                                Note {text:"IP";}
+                                Label {text:root.reveal-ip ? root.ip-address : "••••••••••••";horizontal-stretch:1;
+                                    font-size:root.reveal-ip && root.ip-address.character-count>22 ? 11px : 13px;wrap:char-wrap;}
+                                IconAction {width:30px;height:30px;label:root.reveal-ip ? "隐藏 IP" : "显示 IP";
+                                    shape:Symbols.eye + (root.reveal-ip ? " M3 3 L21 21" : "");pressed=>{root.reveal-ip=!root.reveal-ip;}}
+                            }
+                            for pair in [{k:"服务商",v:root.ip-isp},{k:"组织",v:root.ip-org},{k:"位置",v:root.ip-location},{k:"时区",v:root.ip-timezone}]:HorizontalLayout {
+                                spacing:7px;Note {width:46px;text:pair.k;}
+                                Label {text:pair.v=="" ? "—" : pair.v;font-size:13px;horizontal-stretch:1;}
+                            }
+                        }
+                        Rectangle {width:parent.width - 32px;height:1px;y:244px;background:C.line;}
+                        HorizontalLayout {x:16px;y:245px;width:parent.width - 32px;height:45px;spacing:8px;
+                            Toggle {on:root.ip-auto;pressed=>{root.action("ip-auto","","");}}
+                            Note {text:root.ip-auto && root.ip-countdown>0 ? "自动刷新 · " + root.ip-countdown + " 秒" : "自动刷新";}
+                            Note {text:root.ip-loading ? "查询中…" : root.ip-coordinates;horizontal-alignment:right;horizontal-stretch:1;}
+                        }
+                    }
+                }
+                HorizontalLayout {height:278px;spacing:12px;
+                    Card {width:home.half;
+                        PanelHead {title:"Clash 信息";shape:Symbols.chip;tint:C.amber;}
+                        IconAction {x:parent.width - 48px;y:11px;width:32px;height:32px;shape:Symbols.refresh;label:"刷新 Clash 信息";pressed=>{root.action("refresh","","");}}
+                        VerticalLayout {x:16px;y:57px;height:214px;width:parent.width - 32px;
+                            InfoLine {label:"内核版本";value:root.online ? root.version + "  Mihomo" : "Mihomo · 未启动";}
+                            InfoLine {label:"系统代理地址";value:root.system-on ? "127.0.0.1:" + root.port : "未启用";}
+                            InfoLine {label:"混合端口 / 控制端口";value:root.port + " / " + root.controller;}
+                            InfoLine {label:"运行时间";value:root.uptime;}
+                            InfoLine {label:"规则数量";value:root.rule-count;last:true;}
+                        }
+                    }
+                    Card {width:home.half;
+                        PanelHead {title:"系统信息";shape:Symbols.info;tint:C.warn;}
+                        IconAction {x:parent.width - 48px;y:11px;width:32px;height:32px;shape:Symbols.settings;label:"打开设置";pressed=>{root.go(7);}}
+                        VerticalLayout {x:16px;y:57px;height:214px;width:parent.width - 32px;
+                            InfoLine {label:"操作系统";value:root.os-info;}
+                            InfoLine {label:"开机自启";value:root.autostart ? "已启用" : "未启用";tint:root.autostart ? C.good : C.ink;}
+                            InfoLine {label:"运行模式";value:root.service-mode;}
+                            InfoLine {label:"启动方式";value:root.silent ? "静默启动" : "显示主窗口";}
+                            InfoLine {label:"应用版本";value:"v" + root.app-version;last:true;}
+                        }
+                    }
+                }
+                }
+            }
+            if root.page==2: Card {
+                height:62px;
+                HorizontalLayout {padding:14px;spacing:10px;
+                    LineEdit {text <=> root.source-url; placeholder-text:"粘贴订阅链接或本地 YAML 路径";input-type:password;
+                        accepted(v)=>{if v!="" {root.action("import",v,"");}} }
+                    Btn {label:"导入";primary:true;active:root.source-url!="";pressed=>{root.action("import",root.source-url,"");}}
+                }
+            }
+            if root.page>0 && root.page!=7 && root.page!=2:HorizontalLayout {height:34px;spacing:10px;
+                LineEdit {placeholder-text:root.page==1 ? "搜索代理组或节点" : "搜索" + root.titles[root.page]; text <=> root.query; edited(v)=>{root.action("filter",v,"");}}
+                Note {text:root.rows.length+" 项";}
+            }
+            if root.page>0 && root.page!=7:Rectangle {
+                vertical-stretch:1;
+                if root.rows.length==0:Rectangle {
+                    VerticalLayout {alignment:center; spacing:15px;
+                        Image {source:root.page==2 ? @image-url("../assets/itemicon/profiles.svg") : @image-url("../assets/itemicon/connections.svg"); width:48px;height:48px; }
+                        Heading {text:root.empty-text; horizontal-alignment:center; color:C.sub;}
+                        if root.page==2: HorizontalLayout { alignment:center; Btn {label:"选择本地配置文件"; primary:true; pressed=>{root.action("file","","");}}}
+                        if root.page!=2 && !root.online: HorizontalLayout {alignment:center; Btn {label:root.active-name=="" ? "导入配置" : "启动内核";primary:true;pressed=>{root.power();}}}
+                    }
+                }
+                if root.page==8 && root.rows.length>0:unlock-grid:=ScrollView {
+                    horizontal-scrollbar-policy:always-off;
+                    private property <int> cols:self.width>=700px ? 3 : 2;
+                    private property <length> tile-width:(self.visible-width - 10px - (self.cols - 1) * 12px) / self.cols;
+                    content-width:self.visible-width;
+                    content-height:ceil(root.rows.length / self.cols) * 118px - 10px;
+                    for row[i] in root.rows:UnlockTile {
+                        x:mod(i,unlock-grid.cols) * (unlock-grid.tile-width + 12px);
+                        y:floor(i / unlock-grid.cols) * 118px;
+                        width:unlock-grid.tile-width;height:108px;
+                        item:row;active:root.online && !root.testing;
+                        test=>{root.action("service",row.key,"");}
+                    }
+                }
+                if root.page==1 && root.rows.length>0:node-list:=ListView {
+                    private property <int> cols:self.width>=700px ? 3 : 2;
+                    private property <length> tile-width:(self.width - 10px - (self.cols - 1) * 10px) / self.cols;
+                    for line in (node-list.cols==3 ? root.lines-wide : root.lines-narrow):Rectangle {
+                        height:line.count==0 ? 68px : 82px;
+                        if line.count==0:GroupHead {
+                            x:0px;y:0px;width:node-list.width - 10px;height:58px;item:root.rows[line.start];
+                            current:self.item.key==root.group-name;expandable:root.query=="";
+                            testable:root.online && !root.testing;
+                            toggle=>{root.action("expand",root.rows[line.start].key,"");}
+                            test-group=>{root.action("test-group",root.rows[line.start].key,"");}
+                        }
+                        for col in line.count:NodeTile {
+                            x:col * (node-list.tile-width + 10px);y:0px;width:node-list.tile-width;height:72px;
+                            item:root.rows[line.start + col];
+                            selectable:line.selectable && root.online;
+                            testable:root.online && !root.testing;
+                            select=>{root.action("select",self.item.key,self.item.title);}
+                            test=>{root.action("test",self.item.title,"");}
+                        }
+                    }
+                }
+                if root.page!=8 && root.page!=1:ListView {
+                    for item in root.rows:Rectangle {
+                        height:item.kind=="log" ? 48px : item.kind=="profile" ? 84px : item.kind=="rule" ? 55px : 69px;
+                        Card {
+                            y:0px; height:parent.height - 7px; x:0px; width:parent.width;
+                            background:item.state==1 ? C.soft : item.kind=="profile" && row-tap.has-hover ? C.hover : C.card;
+                            border-color:item.state==1 ? C.primary : C.line;
+                            row-tap:=TouchArea {
+                                enabled:item.kind=="profile";
+                                mouse-cursor:pointer;
+                                clicked=>{
+                                    if item.kind=="profile" {root.action("activate",item.key,"");}
+                                }
+                            }
+                            HorizontalLayout {padding-left:14px;padding-right:14px;spacing:10px;
+                                if item.kind=="profile":Rectangle {width:28px;Image {source:@image-url("../assets/itemicon/profiles.svg");width:28px;height:28px;} }
+                                if item.kind=="rule" || item.kind=="log":Note {width:88px;text:item.badge; color:item.state==2 ? C.warn : C.primary;}
+                                VerticalLayout { padding-top:6px;padding-bottom:6px;horizontal-stretch:1;
+                                    Label {text:item.title;font-weight:item.kind=="profile" ? 650 : 480;font-size:item.kind=="log" ? 12px : 14px; color:item.state==1 ? C.primary : C.ink;}
+                                    if item.detail!="": Note {text:item.detail; }
+                                }
+                                if item.value!="":Label {text:item.value; max-width:165px; font-size:13px; color:item.state==2 ? C.warn : item.kind=="test" ? C.good : C.sub; horizontal-alignment:right;}
+                                if item.kind=="test":Btn {label:"测速";pressed=>{root.action("test",item.title,"");}}
+                                if item.kind=="provider":Btn {label:"更新";pressed=>{root.action("provider",item.key,"");}}
+                                if item.kind=="connection":Btn {label:"断开";danger:true;pressed=>{root.action("disconnect",item.key,"");}}
+                                if item.kind=="log":Btn {label:"复制";pressed=>{root.action("copy",item.title,"");}}
+                                if item.kind=="profile":Btn {label:item.state==1 ? (root.online ? "重载" : "启动") : "使用"; primary:item.state!=1; pressed=>{root.action("activate",item.key,"");}}
+                                if item.kind=="profile":Btn {label:"更新"; pressed=>{root.action("update",item.key,"");}}
+                                if item.kind=="profile":Btn {label:"编辑"; pressed=>{root.action("edit",item.key,"");}}
+                                if item.kind=="profile":Btn {label:"删除";danger:true; pressed=>{root.ask("remove",item.key,"要删除配置「" + item.title + "」的本地副本吗？");}}
+                            }
+                        }
+                    }
+                }
+            }
+            if root.page==7:ScrollView {
+                VerticalLayout {spacing:12px; padding-right:12px;
+                    Card {height:284px;
+                        VerticalLayout {padding:17px; spacing:4px;
+                            Heading {text:"系统设置";}
+                            Setting {label:root.recovery && !root.system-on ? "恢复系统代理" : "系统代理"; detail:root.recovery && !root.system-on ? "检测到备份，点击开关尝试恢复" : "使用本客户端的混合端口"; on:root.system-on; pressed=>{root.sys();}}
+                            Setting {label:"虚拟网卡模式";detail:root.windows-tun ? "开启时启动按需服务，关闭后恢复普通内核" : "通过 Mihomo TUN 接管流量，需要系统权限";on:root.tun;pressed=>{root.vpn();}}
+                            Setting {label:"开机自启";detail:"当前用户登录后启动 Clash Verge Slint";on:root.autostart;pressed=>{root.action("autostart","","");}}
+                            Setting {label:"启动时运行内核";detail:"使用上次选中的配置，不自动更改系统代理";on:root.resume;pressed=>{root.action("resume","","");}}
+                        }
+                    }
+                    Card {height:134px;
+                        VerticalLayout {padding:16px;spacing:6px;
+                            Heading {text:"内核端口";}
+                            HorizontalLayout {spacing:12px; height:34px;
+                                Label {text:"混合端口";}LineEdit {text <=> root.new-port;input-type:number;}
+                                Label {text:"控制端口";}LineEdit {text <=> root.new-controller;input-type:number;}
+                                Btn {label:"保存";active:!root.online;pressed=>{root.action("ports",root.new-port,root.new-controller);}}
+                            }
+                            Note {text:root.online ? "请先停止内核再修改端口" : "仅监听 127.0.0.1，使用两个不同的可用端口";}
+                        }
+                    }
+                    Card {height:230px;
+                        VerticalLayout {padding:17px; spacing:4px;
+                            Heading {text:"Verge 设置";}
+                            HorizontalLayout {height:54px; spacing:12px;
+                                Label {text:"界面主题";font-weight:550;horizontal-stretch:1;}
+                                Rectangle {width:264px;
+                                    Rectangle {height:34px;border-radius:7px;background:C.bg;
+                                        HorizontalLayout {padding:3px;spacing:2px;
+                                            for opt in [{label:"跟随系统",value:"system"},{label:"浅色",value:"light"},{label:"深色",value:"dark"}]:Rectangle {
+                                                border-radius:5px;
+                                                background:root.theme-mode==opt.value ? #3475f7 : edit-theme.has-hover ? C.hover : transparent;
+                                                Label {text:opt.label;font-size:13px;color:root.theme-mode==opt.value ? white : C.sub;horizontal-alignment:center;}
+                                                edit-theme:=TouchArea {mouse-cursor:pointer;clicked=>{root.action("theme",opt.value,"");}}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Setting {label:"静默启动";detail:"启动时只显示托盘图标，关闭面板立即进入轻量模式";on:root.silent;pressed=>{root.action("silent","","");}}
+                            Setting {label:"自动更新订阅";detail:"每隔 24 小时刷新远程配置副本";on:root.auto-update;pressed=>{root.action("auto-update","","");}}
+                        }
+                    }
+                    Card {height:70px;
+                        HorizontalLayout {padding:15px;spacing:12px;
+                            VerticalLayout { Heading {text:"Clash Verge Slint  " + root.app-version;} Note {text:"基于 Clash Verge Rev 2.6.0     ·     Rust + Slint";} }
+                            Btn {label:"退出程序";danger:true;pressed=>{root.ask("quit","","退出时会停止内核并尝试恢复本程序设置的系统代理。");}}
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.adding-site:Rectangle {
+        background:#0007;TouchArea {}
+        Card {width:424px;height:244px;
+            VerticalLayout {padding:22px;spacing:12px;
+                Heading {text:"添加测试网站";}
+                LineEdit {height:34px;text <=> root.site-name;placeholder-text:"网站名称";}
+                LineEdit {height:34px;text <=> root.site-url;placeholder-text:"https://example.com";}
+                Note {text:"请输入公网域名或 HTTPS 网址。";}
+                HorizontalLayout {alignment:end;spacing:10px;
+                    Btn {label:"取消";pressed=>{root.adding-site=false;}}
+                    Btn {label:"添加";primary:true;active:root.site-name!="" && root.site-url!="";
+                        pressed=>{root.action("site-add",root.site-name,root.site-url);root.adding-site=false;}}
+                }
+            }
+        }
+    }
+    if root.edit-id!="":Rectangle {
+        background:#0007;
+        TouchArea {}
+        Card {width:parent.width - 100px; height:parent.height - 90px;
+            VerticalLayout {padding:20px;spacing:12px;
+                Heading {text:"编辑本地配置副本";}
+                Note {text:"更新订阅会覆盖本地修改。正在运行的配置需要重载才能生效。";}
+                TextEdit {text <=> root.body; wrap:word-wrap; }
+                HorizontalLayout {alignment:end; spacing:10px;
+                    Btn {label:"取消"; pressed=>{root.edit-id="";root.body="";}}
+                    Btn {label:"保存";primary:true;pressed=>{root.action("save",root.edit-id,root.body);}}
+                }
+            }
+        }
+    }
+    if root.confirm-kind!="":Rectangle {
+        background:#0006; TouchArea {}
+        Card {width:448px;height:186px;
+            VerticalLayout {padding:22px;spacing:15px;
+                Heading {text:"确认操作";} Label {text:root.confirm-text; wrap:word-wrap;}
+                HorizontalLayout {alignment:end;spacing:10px;
+                    Btn {label:"取消";pressed=>{root.confirm-kind="";}}
+                    Btn {label:"确定";primary:true;pressed=>{root.action(root.confirm-kind,root.confirm-id,"");root.confirm-kind="";}}
+                }
+            }
+        }
+    }
+    if root.notice!="":Rectangle {
+        x:206px; width:parent.width - 226px; y:parent.height - self.height - 16px; height:56px;
+        border-radius:9px;background:root.error ? #a53b42 : #233451;
+        HorizontalLayout {padding-left:16px;padding-right:16px;spacing:14px;
+            Label {text:root.notice;font-size:13px;color:white;wrap:word-wrap;horizontal-stretch:1;}
+            Label {text:"×";font-size:20px;color:white;}
+        }
+        TouchArea {mouse-cursor:pointer;clicked=>{root.notice="";}}
+    }
+}

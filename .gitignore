@@ -1,0 +1,12 @@
+/target/
+/target-service/
+/dist/
+.DS_Store
+.env
+.env.*
+*.log
+*.p12
+*.pfx
+*.mobileprovision
+__pycache__/
+*.pyc

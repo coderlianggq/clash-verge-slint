@@ -1,0 +1,201 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+# A manual run on the default branch publishes its Cargo version. Ordinary
+# branch pushes do not create releases. Never replace an existing release.
+permissions:
+  contents: read
+
+concurrency:
+  group: clash-verge-slint-release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      number: ${{ steps.version.outputs.number }}
+      commit: ${{ steps.version.outputs.commit }}
+      has_notes: ${{ steps.version.outputs.has_notes }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check version, ref and release status
+        id: version
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Invalid release version in Cargo.toml"; exit 1; }
+          grep -Fxq "!define VERSION \"$version\"" scripts/setup-windows.nsi
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "::error::Tag does not match the Cargo version"; exit 1; }
+          else
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF_NAME" == "$DEFAULT_BRANCH" ]] || { echo "::error::Manual releases require the default branch or a release tag"; exit 1; }
+          fi
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release v$version already exists."
+            exit 1
+          fi
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [[ -s "docs/releases/v$version.md" ]]; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: version
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            platform: windows-x64
+            asset: Windows-x64-Setup.exe
+          - os: macos-15
+            platform: macos-arm64
+            asset: macOS-arm64.dmg
+    env:
+      VERSION: ${{ needs.version.outputs.number }}
+      CARGO_NET_RETRY: '5'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - name: Fetch and verify Mihomo
+        run: python scripts/fetch-mihomo.py ${{ matrix.platform }}
+      - name: Build and test with locked dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup override set 1.100.1
+          cargo build --release --locked
+          cargo test --workspace --release --locked
+
+      - name: Build the on-demand Windows service and installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:VERGE_MIHOMO = "$PWD\target\mihomo\verge-mihomo.exe"
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $env:VERGE_MIHOMO).Hash.ToLowerInvariant()
+          if (-not (Select-String -Quiet -SimpleMatch -Path scripts/setup-windows.nsi -Pattern "!define CORE_SHA256 `"$hash`"")) {
+            throw 'Installer and Mihomo SHA-256 differ'
+          }
+          cargo build --release --locked --manifest-path vendor/service/Cargo.toml --target-dir target-service --features standalone,client --bin clash-verge-service --bin clash-verge-service-install --bin clash-verge-service-uninstall
+          if ($LASTEXITCODE) { throw 'Service build failed' }
+          ./scripts/package-windows.ps1 -VergeBin "$PWD\target\release\verge-slint.exe" -OutDir "$PWD\dist"
+          $payload = "$PWD\dist\Clash Verge Slint"
+          foreach ($name in 'clash-verge-service', 'clash-verge-service-install', 'clash-verge-service-uninstall') {
+            Copy-Item -LiteralPath "target-service\release\$name.exe" -Destination $payload
+          }
+          $zip = "$env:RUNNER_TEMP\nsis.zip"
+          $sha = 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
+          $verified = $false
+          $PSNativeCommandUseErrorActionPreference = $false
+          foreach ($mirror in 'downloads', 'master.dl', 'pilotfiber.dl', 'phoenixnap.dl') {
+            $url = "https://$mirror.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
+            curl.exe --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 15 --max-time 90 -o $zip $url
+            if ($LASTEXITCODE -eq 0 -and (Get-FileHash $zip -Algorithm SHA256).Hash -eq $sha) {
+              $verified = $true
+              break
+            }
+          }
+          if (-not $verified) { throw 'NSIS 3.13 archive verification failed' }
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP\nsis"
+          $env:NSISDIR = "$env:RUNNER_TEMP\nsis\nsis-3.13"
+          $setup = "$PWD\dist\Clash-Verge-Slint-$env:VERSION-Windows-x64-Setup.exe"
+          & "$env:NSISDIR\Bin\makensis.exe" /WX "/DPAYLOAD=$payload" "/DOUTPUT=$setup" .\scripts\setup-windows.nsi
+          if ($LASTEXITCODE) { throw 'NSIS failed' }
+          7z t $setup
+          if ($LASTEXITCODE) { throw 'Installer integrity check failed' }
+
+      - name: Test local Mihomo and build the macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          export VERGE_MIHOMO="$PWD/target/mihomo/verge-mihomo"
+          cargo test --release --locked --test real_mihomo -- --ignored --test-threads=1
+          python -m venv "$RUNNER_TEMP/dmgbuild"
+          source "$RUNNER_TEMP/dmgbuild/bin/activate"
+          python -m pip install 'dmgbuild==1.6.5'
+          VERGE_BIN="$PWD/target/release/verge-slint" bash scripts/package-mac.sh
+          bash scripts/package-dmg.sh
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: installer-${{ matrix.platform }}
+          path: dist/Clash-Verge-Slint-${{ env.VERSION }}-${{ matrix.asset }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: installer-*
+          merge-multiple: true
+          path: dist
+      - name: Publish both verified installers and SHA256SUMS.txt
+        working-directory: dist
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.number }}
+          COMMIT: ${{ needs.version.outputs.commit }}
+          HAS_NOTES: ${{ needs.version.outputs.has_notes }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          win="Clash-Verge-Slint-$VERSION-Windows-x64-Setup.exe"
+          mac="Clash-Verge-Slint-$VERSION-macOS-arm64.dmg"
+          test -s "$win"
+          test -s "$mac"
+          sha256sum "$win" "$mac" > SHA256SUMS.txt
+          # Dispatch can create the tag only on the exact commit that was built.
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')
+            if ! grep -Fxq "refs/tags/$tag" <<< "$refs"; then
+              gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$COMMIT"
+            fi
+          fi
+          remote=$(gh api "repos/$GH_REPO/commits/refs/tags/$tag" --jq .sha)
+          [[ "$remote" == "$COMMIT" ]] || { echo "::error::Release tag points to another commit"; exit 1; }
+          if [[ "$HAS_NOTES" == true ]]; then
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GH_REPO/contents/docs/releases/$tag.md?ref=$COMMIT" > "$RUNNER_TEMP/notes.md"
+            test -s "$RUNNER_TEMP/notes.md"
+            notes=(--notes-file "$RUNNER_TEMP/notes.md")
+          else
+            notes=(--generate-notes --notes 'Windows x64 请下载 Setup.exe，Apple Silicon 请下载 DMG。安装包已内置 Mihomo。Windows 包未签名，macOS 包采用本地签名，未经 Apple 公证。')
+          fi
+          gh release create "$tag" "$win" "$mac" SHA256SUMS.txt --verify-tag \
+            --title "Clash Verge Slint $tag" "${notes[@]}"
+          gh release download "$tag" --dir verify --pattern "$win" --pattern "$mac" --pattern SHA256SUMS.txt
+          cmp SHA256SUMS.txt verify/SHA256SUMS.txt
+          (cd verify && sha256sum --check SHA256SUMS.txt)

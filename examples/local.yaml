@@ -1,0 +1,21 @@
+# 自检用的纯本地配置。两个选项都使用直连，无远程节点。
+mode: rule
+ipv6: false
+log-level: info
+dns:
+  enable: false
+proxies:
+  - { name: 本地直连 A, type: direct }
+  - { name: 本地直连 B, type: direct }
+proxy-groups:
+  - name: 默认代理
+    type: select
+    proxies: [本地直连 A, 本地直连 B, DIRECT]
+  - name: 漏网之鱼
+    type: select
+    proxies: [默认代理, DIRECT, REJECT]
+rules:
+  - DOMAIN,localhost,DIRECT
+  - IP-CIDR,127.0.0.0/8,默认代理,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - MATCH,漏网之鱼

@@ -1,0 +1,443 @@
+﻿; NSIS 3 Unicode. Compile with makensis from scripts/ or use -DPAYLOAD and -DOUTPUT.
+; The installer is a standard NSIS bootstrapper carrying five x64 executables.
+Unicode true
+RequestExecutionLevel user
+ManifestDPIAware true
+ManifestSupportedOS all
+SetCompressor /SOLID lzma
+SetCompressorDictSize 16
+CRCCheck force
+AllowSkipFiles off
+ShowInstDetails show
+ShowUninstDetails show
+
+!include "MUI2.nsh"
+!include "x64.nsh"
+!include "WinVer.nsh"
+!include "Win\COM.nsh"
+
+Var DesktopSelected
+Var DesktopOption
+!define APP_LINK "$SMPROGRAMS\Clash Verge Slint\Clash Verge Slint.lnk"
+!define DESKTOP_LINK "$DESKTOP\Clash Verge Slint.lnk"
+!define LINK_COMMENT "启动 Clash Verge Slint"
+!define OLD_DESKTOP_LINK "$DESKTOP\Verge Slint.lnk"
+
+!define PRODUCT "Clash Verge Slint"
+!define VERSION "0.1.0"
+!define SERVICE "clash_verge_service_slint"
+!define CORE_SHA256 "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27"
+; Preserve the local preview install path and logon key when upgrading.
+!define APPDIR "$LOCALAPPDATA\Programs\Verge Slint"
+!define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\io.vergeslint.desktop"
+!define STARTUP "Software\Microsoft\Windows\CurrentVersion\Run"
+!ifndef PAYLOAD
+  !define PAYLOAD "..\dist\Clash Verge Slint"
+!endif
+!ifndef OUTPUT
+  !define OUTPUT "..\dist\Clash-Verge-Slint-${VERSION}-Windows-x64-Setup.exe"
+!endif
+
+Name "${PRODUCT}"
+OutFile "${OUTPUT}"
+InstallDir "${APPDIR}"
+BrandingText "Clash Verge Slint  ${VERSION}  |  Windows x64"
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey /LANG=2052 "ProductName" "${PRODUCT}"
+VIAddVersionKey /LANG=2052 "FileDescription" "Clash Verge Slint 安装程序"
+VIAddVersionKey /LANG=2052 "FileVersion" "${VERSION}.0"
+VIAddVersionKey /LANG=2052 "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=2052 "LegalCopyright" "GPL-3.0 · Clash Verge Slint / Clash Verge Rev contributors"
+
+!define MUI_ICON "..\assets\icon.ico"
+!define MUI_UNICON "..\assets\icon.ico"
+!define MUI_ABORTWARNING
+!define MUI_WELCOMEPAGE_TITLE "安装 Clash Verge Slint ${VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "安装位置$\r$\n$INSTDIR$\r$\n$\r$\n注册虚拟网卡服务需要一次管理员授权。请使用当前 Windows 管理员账号批准，服务启动权限将授予该账号。$\r$\n$\r$\n服务仅在开启虚拟网卡时启动。"
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowDesktopOption
+!insertmacro MUI_PAGE_WELCOME
+!define MUI_LICENSEPAGE_BUTTON "安装"
+!insertmacro MUI_PAGE_LICENSE "..\LICENSE"
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\verge-slint.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "启动 Clash Verge Slint"
+!define MUI_FINISHPAGE_RUN_NOTCHECKED
+!define MUI_FINISHPAGE_TEXT "安装完成。虚拟网卡服务已注册，当前保持停止。可以从开始菜单打开 Clash Verge Slint。"
+!insertmacro MUI_PAGE_FINISH
+
+!define MUI_WELCOMEPAGE_TITLE "卸载 Clash Verge Slint"
+!define MUI_WELCOMEPAGE_TEXT "卸载前，请关闭 Clash Verge Slint 的系统代理和虚拟网卡，然后从托盘退出程序。$\r$\n$\r$\n移除虚拟网卡服务需要一次管理员授权。卸载会保留订阅、设置及个人配置文件。"
+!insertmacro MUI_UNPAGE_WELCOME
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!define MUI_FINISHPAGE_TEXT "Clash Verge Slint 已卸载。您的设置和订阅仍保存在本地数据目录中。"
+!insertmacro MUI_UNPAGE_FINISH
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+; The standard MUI welcome text ends at 175u. Keep the selection on Back.
+Function ShowDesktopOption
+  ${NSD_CreateCheckbox} 120u 176u 195u 13u "创建桌面快捷方式"
+  Pop $DesktopOption
+  SetCtlColors $DesktopOption "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
+  ${NSD_SetState} $DesktopOption $DesktopSelected
+  ${NSD_OnClick} $DesktopOption DesktopOptionChanged
+FunctionEnd
+
+Function DesktopOptionChanged
+  Pop $DesktopOption
+  ${NSD_GetState} $DesktopOption $DesktopSelected
+FunctionEnd
+
+; Ask the user to close only this installation. Never kill a process by name.
+!macro RequireIdle filename
+  ${If} ${FileExists} "$INSTDIR\${filename}"
+    ${Do}
+      ClearErrors
+      FileOpen $0 "$INSTDIR\${filename}" a
+      ${IfNot} ${Errors}
+        FileClose $0
+        ${ExitDo}
+      ${EndIf}
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "无法更新 ${filename}。请从托盘退出 Clash Verge Slint 后重试，或检查文件访问权限。" /SD IDCANCEL IDRETRY +2
+      Abort
+    ${Loop}
+  ${EndIf}
+!macroend
+
+; NSIS 3.13 ExecShellWait discards the process exit code. Use the same
+; ShellExecuteExW "runas" verb directly and keep hProcess for a checked wait.
+; $0 is an absolute bundled executable path, $1 the fixed argument list.
+; $R0 is empty only on exit code 0. $R1 is 1 only if launch was refused.
+!macro RunServiceTool
+  StrCpy $R0 "无法确认服务工具的运行结果。"
+  StrCpy $R1 0
+  ; Keep each Unicode buffer alive until ShellExecuteExW has returned.
+  System::Call '*(&w6 "runas")p.r2'
+  System::Call '*(&w${NSIS_MAX_STRLEN} r0)p.r3'
+  System::Call '*(&w${NSIS_MAX_STRLEN} r1)p.r4'
+  System::Call '*(&w${NSIS_MAX_STRLEN} o)p.r5'
+  ; SHELLEXECUTEINFOW in the stock x86 Unicode bootstrapper (60 bytes).
+  ; NOCLOSEPROCESS | NOASYNC | FLAG_NO_UI. SW_HIDE only hides the console.
+  System::Call '*(&l4,i 0x540,p $HWNDPARENT,p r2,p r3,p r4,p r5,i 0,p 0,p 0,p 0,p 0,i 0,p 0,p 0)p.r6'
+  System::Call 'shell32::ShellExecuteExW(p r6)i.r7 ?e'
+  Pop $8
+  System::Call '*$6(&v56,p .r9)'
+  System::Free $6
+  System::Free $5
+  System::Free $4
+  System::Free $3
+  System::Free $2
+  ${If} $7 == 0
+    StrCpy $R1 1
+    ${If} $8 == 1223
+      StrCpy $R0 "已取消管理员授权。"
+    ${Else}
+      StrCpy $R0 "无法启动服务工具，Windows 错误码 $8。"
+    ${EndIf}
+  ${ElseIf} $9 != 0
+    System::Call 'kernel32::WaitForSingleObject(p r9,i -1)i.r7'
+    ${If} $7 == 0
+      System::Call 'kernel32::GetExitCodeProcess(p r9,*i .r8)i.r7'
+      ${If} $7 != 0
+        ${If} $8 == 0
+          StrCpy $R0 ""
+        ${Else}
+          StrCpy $R0 "服务工具运行失败，退出码 $8。"
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    System::Call 'kernel32::CloseHandle(p r9)'
+  ${EndIf}
+!macroend
+
+; Check from the unelevated user context. Do not start or reconfigure anything.
+Function CheckService
+  StrCpy $R0 "无法确认当前帐号有权按需启动虚拟网卡服务。"
+  System::Call 'advapi32::OpenSCManagerW(p 0,p 0,i 1)p.r0'
+  ${If} $0 == 0
+    Return
+  ${EndIf}
+  ; QUERY_CONFIG | QUERY_STATUS | START, matching the installer's SID grant.
+  System::Call 'advapi32::OpenServiceW(p r0,w "${SERVICE}",i 0x15)p.r1'
+  System::Call 'advapi32::CloseServiceHandle(p r0)'
+  ${If} $1 == 0
+    Return
+  ${EndIf}
+  StrCpy $R0 "无法确认虚拟网卡服务处于手动启动、已停止状态。"
+  System::Alloc 8192
+  Pop $2
+  System::Call 'advapi32::QueryServiceConfigW(p r1,p r2,i 8192,*i .r3)i.r4'
+  ${If} $4 != 0
+    System::Call '*$2(i,i .r5)'
+    System::Call 'advapi32::QueryServiceStatus(p r1,p r2)i.r4'
+    ${If} $4 != 0
+      System::Call '*$2(i,i .r6)'
+      ${If} $5 == 3
+      ${AndIf} $6 == 1
+        StrCpy $R0 ""
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  System::Free $2
+  System::Call 'advapi32::CloseServiceHandle(p r1)'
+FunctionEnd
+
+Function .onInit
+  StrCpy $DesktopSelected ${BST_CHECKED}
+  SetShellVarContext current
+  SetRegView 64
+  ${IfNot} ${RunningX64}
+  ${OrIfNot} ${AtLeastWin10}
+    MessageBox MB_OK|MB_ICONSTOP "请在 Windows 10 或更高版本的 64 位系统上安装。" /SD IDOK
+    Abort
+  ${EndIf}
+  ; The reserved application folder is separate from the user's data and
+  ; cannot be redirected using /D to an existing Clash Verge installation.
+  StrCpy $INSTDIR "${APPDIR}"
+  ${If} ${FileExists} "$INSTDIR\*.*"
+    ReadRegStr $0 HKCU "${ARP}" "InstallLocation"
+    ${If} $0 != "$INSTDIR"
+      MessageBox MB_OK|MB_ICONSTOP "安装位置已存在其他文件。为保护已有文件，请先移动该目录后再试。$\r$\n$INSTDIR" /SD IDOK
+      Abort
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+!macro RemoveOwnedLink FN LINK TARGET DESCRIPTION
+Function ${FN}
+  ${IfNot} ${FileExists} "${LINK}"
+    Return
+  ${EndIf}
+
+  ; Preserve links that have since been replaced or retargeted.
+  StrCpy $9 0
+  System::Call 'ole32::CoInitialize(p 0)i.r8'
+  StrCpy $0 0
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $0 P<> 0
+    StrCpy $1 0
+    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+    ${If} $1 P<> 0
+      ${IPersistFile::Load} $1 '("${LINK}",0).r2'
+      ${If} $2 == 0
+        ${IShellLink::GetPath} $0 '(.r3,${NSIS_MAX_STRLEN},0,0).r2'
+        ${IShellLink::GetArguments} $0 '(.r5,${NSIS_MAX_STRLEN}).r4'
+        ${IShellLink::GetDescription} $0 '(.r7,${NSIS_MAX_STRLEN}).r6'
+        ${If} $2 == 0
+        ${AndIf} $3 == "$INSTDIR\${TARGET}"
+        ${AndIf} $4 == 0
+        ${AndIf} $5 == ""
+        ${AndIf} $6 == 0
+        ${AndIf} $7 == "${DESCRIPTION}"
+          StrCpy $9 1
+        ${EndIf}
+      ${EndIf}
+      ${IUnknown::Release} $1 ""
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+  ${If} $8 == 0
+  ${OrIf} $8 == 1
+    System::Call 'ole32::CoUninitialize()'
+  ${EndIf}
+  ${If} $9 == 1
+    Delete "${LINK}"
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro RemoveOwnedLink un.RemoveDesktopShortcut "${DESKTOP_LINK}" "verge-slint.exe" "${LINK_COMMENT}"
+!insertmacro RemoveOwnedLink RemoveOldDesktop "${OLD_DESKTOP_LINK}" "verge-slint.exe" "启动 Verge Slint"
+!insertmacro RemoveOwnedLink un.RemoveOldDesktop "${OLD_DESKTOP_LINK}" "verge-slint.exe" "启动 Verge Slint"
+!insertmacro RemoveOwnedLink RemoveOldMenu "$SMPROGRAMS\Verge Slint\Verge Slint.lnk" "verge-slint.exe" "启动 Verge Slint"
+!insertmacro RemoveOwnedLink RemoveOldUninstall "$SMPROGRAMS\Verge Slint\卸载 Verge Slint.lnk" "Uninstall.exe" ""
+
+Section "Clash Verge Slint" SEC_MAIN
+  !insertmacro RequireIdle "verge-slint.exe"
+  !insertmacro RequireIdle "verge-mihomo.exe"
+  !insertmacro RequireIdle "service\clash-verge-service.exe"
+  !insertmacro RequireIdle "service\clash-verge-service-install.exe"
+  !insertmacro RequireIdle "service\clash-verge-service-uninstall.exe"
+  SetOutPath "$INSTDIR"
+  File "${PAYLOAD}\verge-slint.exe"
+  File "${PAYLOAD}\verge-mihomo.exe"
+  SetOutPath "$INSTDIR\service"
+  File "${PAYLOAD}\clash-verge-service.exe"
+  File "${PAYLOAD}\clash-verge-service-install.exe"
+  File "${PAYLOAD}\clash-verge-service-uninstall.exe"
+  SetOutPath "$INSTDIR"
+  File "..\assets\icon.ico"
+  File "..\LICENSE"
+  File "..\README.md"
+  File "..\VALIDATION.md"
+  SetOutPath "$INSTDIR\examples"
+  File "..\examples\local.yaml"
+  SetOutPath "$INSTDIR\preview"
+  File "..\preview\04-live.png"
+  File "..\preview\06-nodes.png"
+  File "..\preview\13-dark.png"
+  File "..\preview\17-services.png"
+  SetOutPath "$INSTDIR"
+
+  ClearErrors
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  CreateDirectory "$SMPROGRAMS\Clash Verge Slint"
+  CreateShortcut "${APP_LINK}" "$INSTDIR\verge-slint.exe" "" "$INSTDIR\icon.ico" 0 SW_SHOWNORMAL "" "${LINK_COMMENT}"
+  CreateShortcut "$SMPROGRAMS\Clash Verge Slint\卸载 Clash Verge Slint.lnk" "$INSTDIR\Uninstall.exe"
+  WriteRegStr HKCU "${ARP}" "DisplayName" "${PRODUCT}"
+  WriteRegStr HKCU "${ARP}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\icon.ico"
+  WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKCU "${ARP}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
+  WriteRegDWORD HKCU "${ARP}" "NoModify" 1
+  WriteRegDWORD HKCU "${ARP}" "NoRepair" 1
+  SectionGetSize ${SEC_MAIN} $0
+  WriteRegDWORD HKCU "${ARP}" "EstimatedSize" $0
+  ${If} ${Errors}
+    Abort "创建快捷方式或卸载入口失败，请检查文件权限并重新运行安装程序。"
+  ${EndIf}
+
+  ${If} $DesktopSelected == ${BST_CHECKED}
+    ; Copy the launch shortcut with fail-if-exists. Never replace a user's link.
+    System::Call 'kernel32::CopyFileW(w "${APP_LINK}", w "${DESKTOP_LINK}", i 1)i.r0 ?e'
+    Pop $1
+    ${If} $0 != 0
+      WriteRegDWORD HKCU "${ARP}" "ClashDesktopShortcut" 1
+      DetailPrint "已创建桌面快捷方式。"
+      ReadRegDWORD $0 HKCU "${ARP}" "DesktopShortcut"
+      ${If} $0 == 1
+        Call RemoveOldDesktop
+      ${EndIf}
+    ${ElseIf} $1 == 80
+    ${OrIf} $1 == 183
+      DetailPrint "已保留桌面上的同名快捷方式。"
+    ${Else}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "无法创建桌面快捷方式（Windows 错误码 $1）。可以从开始菜单打开 Clash Verge Slint。" /SD IDOK
+    ${EndIf}
+    ClearErrors
+  ${EndIf}
+
+  Call RemoveOldMenu
+  Call RemoveOldUninstall
+  RMDir "$SMPROGRAMS\Verge Slint"
+  ClearErrors
+  ; Use freshly extracted helpers from the self-contained installer for UAC.
+  ; Never elevate a previously installed file, URL, shell or user command.
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR\service"
+  File "${PAYLOAD}\clash-verge-service.exe"
+  File "${PAYLOAD}\clash-verge-service-install.exe"
+  ReadRegDWORD $R2 HKCU "${ARP}" "ServiceCleanupRequired"
+  ClearErrors
+  WriteRegDWORD HKCU "${ARP}" "ServiceCleanupRequired" 1
+  ${If} ${Errors}
+    Abort "无法保存服务安装状态，请检查权限后重新运行安装程序。"
+  ${EndIf}
+  DetailPrint "正在为当前帐号注册虚拟网卡服务 ${SERVICE}…"
+  StrCpy $0 "$PLUGINSDIR\service\clash-verge-service-install.exe"
+  StrCpy $1 '--install-service --install-core "$INSTDIR\verge-mihomo.exe" --sha256 ${CORE_SHA256}'
+  !insertmacro RunServiceTool
+  SetOutPath "$INSTDIR"
+  ${If} $R1 == 1
+  ${AndIf} $R2 != 1
+    ; A first-time refusal leaves only a per-user install. Preserve any
+    ; previous cleanup obligation when a repair prompt was declined.
+    WriteRegDWORD HKCU "${ARP}" "ServiceCleanupRequired" 0
+  ${EndIf}
+  ${If} $R0 == ""
+    Call CheckService
+  ${EndIf}
+  ${If} $R0 != ""
+    SetErrorLevel 2
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$R0$\r$\n虚拟网卡服务安装未完成。普通代理功能仍可从开始菜单使用。请重新运行此安装程序，并使用当前具备管理员权限的 Windows 帐号批准以修复。" /SD IDOK
+    Abort "虚拟网卡服务安装未完成。$R0"
+  ${EndIf}
+  DetailPrint "虚拟网卡服务已注册，当前已停止。"
+SectionEnd
+
+Function un.onInit
+  SetShellVarContext current
+  SetRegView 64
+  ReadRegStr $0 HKCU "${ARP}" "InstallLocation"
+  ${If} $INSTDIR != "${APPDIR}"
+  ${OrIf} $0 != "$INSTDIR"
+    MessageBox MB_OK|MB_ICONSTOP "安装位置与注册信息不符，已取消卸载。" /SD IDOK
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Section "Uninstall"
+  !insertmacro RequireIdle "verge-slint.exe"
+  !insertmacro RequireIdle "verge-mihomo.exe"
+  !insertmacro RequireIdle "service\clash-verge-service.exe"
+  !insertmacro RequireIdle "service\clash-verge-service-install.exe"
+  !insertmacro RequireIdle "service\clash-verge-service-uninstall.exe"
+  ; Wait for a successful cleanup before touching any installed files,
+  ; startup entry or uninstall registration. Missing marker => try cleanup.
+  ReadRegDWORD $R2 HKCU "${ARP}" "ServiceCleanupRequired"
+  ${If} $R2 != "0"
+    DetailPrint "正在移除虚拟网卡服务 ${SERVICE}…"
+    InitPluginsDir
+    SetOutPath "$PLUGINSDIR\service"
+    File "${PAYLOAD}\clash-verge-service-uninstall.exe"
+    StrCpy $0 "$PLUGINSDIR\service\clash-verge-service-uninstall.exe"
+    StrCpy $1 ""
+    !insertmacro RunServiceTool
+    SetOutPath "$TEMP"
+    ${If} $R0 != ""
+      SetErrorLevel 2
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$R0$\r$\n卸载未完成，已保留程序文件和卸载入口。请重新运行卸载程序并批准管理员授权，或先重新安装以修复。" /SD IDOK
+      Abort "虚拟网卡服务卸载未完成。$R0"
+    ${EndIf}
+    WriteRegDWORD HKCU "${ARP}" "ServiceCleanupRequired" 0
+  ${EndIf}
+
+  ; Remove only this installed copy's login command, preserving portable copies.
+  ReadRegStr $0 HKCU "${STARTUP}" "Verge Slint"
+  StrCpy $1 $0 -16
+  ${If} $1 == '"$INSTDIR\verge-slint.exe" --login='
+    StrCpy $2 $0 "" -16
+    System::Call 'shlwapi::StrSpnW(w r2, w "0123456789abcdef")i.r3'
+    ${If} $3 == 16
+      DeleteRegValue HKCU "${STARTUP}" "Verge Slint"
+    ${EndIf}
+  ${EndIf}
+
+  ReadRegDWORD $0 HKCU "${ARP}" "ClashDesktopShortcut"
+  ${If} $0 == 1
+    Call un.RemoveDesktopShortcut
+  ${EndIf}
+  ReadRegDWORD $0 HKCU "${ARP}" "DesktopShortcut"
+  ${If} $0 == 1
+    Call un.RemoveOldDesktop
+  ${EndIf}
+  ClearErrors
+  Delete "$INSTDIR\verge-slint.exe"
+  Delete "$INSTDIR\verge-mihomo.exe"
+  Delete "$INSTDIR\service\clash-verge-service.exe"
+  Delete "$INSTDIR\service\clash-verge-service-install.exe"
+  Delete "$INSTDIR\service\clash-verge-service-uninstall.exe"
+  ${If} ${Errors}
+    Abort "无法删除程序文件，请完全退出 Clash Verge Slint 后重试。"
+  ${EndIf}
+  Delete "$INSTDIR\icon.ico"
+  Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\VALIDATION.md"
+  Delete "$INSTDIR\examples\local.yaml"
+  Delete "$INSTDIR\preview\04-live.png"
+  Delete "$INSTDIR\preview\06-nodes.png"
+  Delete "$INSTDIR\preview\13-dark.png"
+  Delete "$INSTDIR\preview\17-services.png"
+  RMDir "$INSTDIR\service"
+  RMDir "$INSTDIR\examples"
+  RMDir "$INSTDIR\preview"
+  Delete "${APP_LINK}"
+  Delete "$SMPROGRAMS\Clash Verge Slint\卸载 Clash Verge Slint.lnk"
+  RMDir "$SMPROGRAMS\Clash Verge Slint"
+  DeleteRegKey HKCU "${ARP}"
+  Delete "$INSTDIR\Uninstall.exe"
+  SetOutPath "$TEMP"
+  ; No recursive removal. Leave all extra files and the separate data tree intact.
+  RMDir "$INSTDIR"
+SectionEnd
