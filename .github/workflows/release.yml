@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: clash-verge-slint-release
+  group: clash-verge-slint-build-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -124,7 +124,7 @@ jobs:
         shell: bash
         run: |
           export VERGE_MIHOMO="$PWD/target/mihomo/verge-mihomo"
-          cargo test --release --locked --test real_mihomo -- --ignored --test-threads=1
+          cargo test --release --locked --test real_mihomo -- --ignored --skip isolated_linux_tun_cycle --test-threads=1
 
       - name: Build and verify the Linux package
         if: runner.os == 'Linux'
@@ -160,14 +160,15 @@ jobs:
           test -c /dev/net/tun || sudo modprobe tun
           testbin=$(cargo test --release --locked --test real_mihomo --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "real_mihomo") | .executable')
           test -x "$testbin"
-          sudo unshare --net --mount --propagation private -- bash -eu -s -- "$(id -un)" "$testbin" <<'TEST'
+          sudo unshare --net --mount --propagation private -- bash -eu -s -- "$(id -un)" "$testbin" "$(readlink /proc/self/ns/net)" <<'TEST'
+          test "$(readlink /proc/self/ns/net)" != "$3"
           mount -t sysfs sysfs /sys
           ip link set lo up
           ip link add demo0 type dummy
           ip addr add 192.0.2.1/24 dev demo0
           ip link set dev demo0 up
           ip route add default via 192.0.2.2 dev demo0
-          runuser -u "$1" -- env VERGE_NETNS_TEST=1 VERGE_MIHOMO=/usr/lib/clash-verge-slint/verge-mihomo "$2" --ignored --exact isolated_linux_tun_cycle --nocapture
+          runuser -u "$1" -- env VERGE_NETNS_TEST="$3" VERGE_MIHOMO=/usr/lib/clash-verge-slint/verge-mihomo "$2" --ignored --exact isolated_linux_tun_cycle --nocapture
           TEST
 
       - name: Launch the packaged Linux window in an isolated session
@@ -255,6 +256,7 @@ jobs:
           retention-days: 7
 
   publish:
+    concurrency: clash-verge-slint-release
     needs: [version, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10

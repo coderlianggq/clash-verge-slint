@@ -16,7 +16,7 @@ cargo test --workspace --release --locked
 ```sh
 python3 scripts/fetch-mihomo.py macos-arm64
 export VERGE_MIHOMO="$PWD/target/mihomo/verge-mihomo"
-cargo test --release --locked --test real_mihomo -- --ignored --test-threads=1
+cargo test --release --locked --test real_mihomo -- --ignored --skip isolated_linux_tun_cycle --test-threads=1
 python3 -m venv target/dmgbuild
 source target/dmgbuild/bin/activate
 python -m pip install dmgbuild==1.6.5
@@ -35,7 +35,7 @@ sudo apt install build-essential pkg-config dpkg-dev desktop-file-utils libssl-d
 python3 scripts/fetch-mihomo.py linux-x64
 export VERGE_MIHOMO="$PWD/target/mihomo/verge-mihomo"
 cargo test --workspace --release --locked
-cargo test --release --locked --test real_mihomo -- --ignored --test-threads=1
+cargo test --release --locked --test real_mihomo -- --ignored --skip isolated_linux_tun_cycle --test-threads=1
 bash scripts/package-linux.sh
 ```
 

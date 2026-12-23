@@ -469,11 +469,11 @@ fn user_core_stages_an_inherited_descriptor_without_activating_it() -> Result<()
 #[ignore = "CI only, needs a disposable network namespace and the installed DEB"]
 fn isolated_linux_tun_cycle() -> Result<()> {
     use std::process::Command;
-    if std::env::var_os("VERGE_NETNS_TEST").is_none() {
-        return Ok(());
-    }
+    // /proc/1/ns/net belongs to root and is inaccessible to the desktop
+    // user. Compare with the namespace observed before unshare instead.
+    let host = std::env::var("VERGE_NETNS_TEST").context("run in a disposable test network")?;
     ensure!(
-        fs::read_link("/proc/self/ns/net")? != fs::read_link("/proc/1/ns/net")?,
+        host.starts_with("net:[") && fs::read_link("/proc/self/ns/net")? != PathBuf::from(host),
         "refusing to modify host routes"
     );
     ensure!(

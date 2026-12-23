@@ -206,7 +206,11 @@ fn authorize() -> Result<UnixStream> {
     let mut child = request(uid, &id)?
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(if cfg!(test) {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        })
         .spawn()
         .context("无法启动系统授权，请检查安装文件或桌面授权组件")?;
     let until = Instant::now() + Duration::from_secs(120);
@@ -261,6 +265,7 @@ impl Broker {
         })
     }
     #[cfg(test)]
+    #[allow(dead_code)]
     pub fn simulated(file: File, conn: UnixStream) -> Result<Self> {
         Ok(Self {
             conn,
