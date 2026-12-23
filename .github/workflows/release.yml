@@ -23,6 +23,7 @@ jobs:
       number: ${{ steps.version.outputs.number }}
       commit: ${{ steps.version.outputs.commit }}
       has_notes: ${{ steps.version.outputs.has_notes }}
+      existing: ${{ steps.version.outputs.existing }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -42,9 +43,11 @@ jobs:
           else
             [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF_NAME" == "$DEFAULT_BRANCH" ]] || { echo "::error::Manual releases require the default branch or a release tag"; exit 1; }
           fi
-          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "::error::Release v$version already exists."
-            exit 1
+          # Publishing from a local build can also cause a tag push. Never
+          # overwrite published assets or treat a matching release as an error.
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease > "$RUNNER_TEMP/release.json"; then
+            jq -e '.isDraft == false and .isPrerelease == false' "$RUNNER_TEMP/release.json" >/dev/null
+            echo 'existing=true' >> "$GITHUB_OUTPUT"
           fi
           echo "number=$version" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -52,8 +55,32 @@ jobs:
             echo "has_notes=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Verify published installers without replacing them
+        if: steps.version.outputs.existing == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          remote=$(gh api "repos/$GH_REPO/commits/refs/tags/$tag" --jq .sha)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$remote" == "$(git rev-parse HEAD)" ]]
+          fi
+          win="Clash-Verge-Slint-$VERSION-Windows-x64-Setup.exe"
+          mac="Clash-Verge-Slint-$VERSION-macOS-arm64.dmg"
+          linux="Clash-Verge-Slint-$VERSION-linux-amd64.deb"
+          cd "$(mktemp -d)"
+          gh release download "$tag" --pattern "$win" --pattern "$mac" --pattern "$linux" --pattern SHA256SUMS.txt
+          test -s "$win" && test -s "$mac" && test -s "$linux" || exit 1
+          sha256sum "$win" "$mac" "$linux" > computed.txt
+          cmp computed.txt SHA256SUMS.txt
+          echo "Verified all three installers for $tag ($remote)." >> "$GITHUB_STEP_SUMMARY"
+
   build:
     needs: version
+    if: needs.version.outputs.existing != 'true'
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
