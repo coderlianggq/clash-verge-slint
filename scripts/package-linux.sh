@@ -58,6 +58,7 @@ for size in 32 128; do
 done
 install -m 0644 "$root/examples/local.yaml" "$doc/examples/local.yaml"
 install -m 0644 "$root/README.md" "$doc/README.md"
+install -m 0644 "$root/README.zh-CN.md" "$doc/README.zh-CN.md"
 install -m 0644 "$root/LICENSE" "$doc/LICENSE"
 cat >"$doc/copyright" <<'EOF'
 Clash Verge Slint

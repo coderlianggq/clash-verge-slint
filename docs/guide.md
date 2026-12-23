@@ -1,6 +1,6 @@
 # Clash Verge Slint 使用指南
 
-[下载最新版](https://github.com/coderlianggq/clash-verge-slint/releases/latest) · [返回首页](../README.md)
+[下载最新版](https://github.com/coderlianggq/clash-verge-slint/releases/latest) · [返回首页](../README.zh-CN.md) · [English](../README.md)
 
 ## 第一次使用
 

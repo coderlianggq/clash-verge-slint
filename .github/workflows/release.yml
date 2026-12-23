@@ -286,6 +286,8 @@ jobs:
           sha256sum "$win" "$mac" "$linux" > SHA256SUMS.txt
           # Dispatch can create the tag only on the exact commit that was built.
           if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            latest=$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)
+            [[ "$latest" == "$COMMIT" ]] || { echo "::error::Branch has changed. Run Release on the latest revision."; exit 1; }
             refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')
             if ! grep -Fxq "refs/tags/$tag" <<< "$refs"; then
               gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$COMMIT"

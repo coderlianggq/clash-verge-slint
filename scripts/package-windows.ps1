@@ -91,6 +91,7 @@ try {
     $readme = Join-Path $root 'README.md'
     if (Test-Path -LiteralPath $readme -PathType Leaf) {
         Copy-Item -LiteralPath $readme -Destination $stage
+        Copy-Item -LiteralPath (Join-Path $root 'README.zh-CN.md') -Destination $stage
     }
     [System.IO.Directory]::Move($stage, $destination)
 } finally {

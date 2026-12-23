@@ -61,6 +61,7 @@ mkdir -p "$resources/examples"
 /usr/bin/install -m 644 "$root/examples/local.yaml" "$resources/examples/local.yaml"
 if [[ -f "$root/README.md" ]]; then
     /usr/bin/install -m 644 "$root/README.md" "$resources/README.md"
+    /usr/bin/install -m 644 "$root/README.zh-CN.md" "$resources/README.zh-CN.md"
 fi
 
 cat > "$app/Contents/Info.plist" <<PLIST
