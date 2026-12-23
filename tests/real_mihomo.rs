@@ -4,6 +4,10 @@
 #[allow(dead_code)]
 #[path = "../src/elevation.rs"]
 mod elevation;
+#[cfg(unix)]
+#[allow(dead_code)]
+#[path = "../src/elevation_unix.rs"]
+mod elevation;
 #[allow(dead_code)]
 #[path = "../src/engine.rs"]
 mod engine;
@@ -22,6 +26,10 @@ mod profiles;
 mod trusted_core;
 #[path = "../src/tun_config.rs"]
 mod tun_config;
+#[cfg(unix)]
+#[allow(dead_code)]
+#[path = "../src/tun_ipc.rs"]
+mod tun_ipc;
 
 use anyhow::{Context, Result, ensure};
 use engine::Engine;
@@ -420,5 +428,106 @@ fn staged_service_config_keeps_loopback_controller_and_manual_choices() -> Resul
     );
     assert_eq!(client.rule_count()?, 2);
     assert_eq!(fs::read_to_string(&runtime)?, original);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires a trusted local Mihomo binary via VERGE_MIHOMO"]
+fn user_core_stages_an_inherited_descriptor_without_activating_it() -> Result<()> {
+    use std::os::unix::net::UnixStream;
+    let binary = PathBuf::from(std::env::var_os("VERGE_MIHOMO").context("set VERGE_MIHOMO")?);
+    let dir = TempDir::new()?;
+    let id = dir.import("模拟网卡")?;
+    let (mixed, controller) = free_ports()?;
+    let client = Client {
+        endpoint: format!("http://127.0.0.1:{controller}"),
+        secret: format!("{:032x}", rand::random::<u128>()),
+    };
+    let runtime = profiles::prepare(&dir.0, &id, mixed, controller, &client.secret)?;
+    let original = fs::read_to_string(&runtime)?;
+    let payload = tun_config::prepare(&original, "rule")?;
+    let (conn, peer) = UnixStream::pair()?;
+    let mut broker = elevation::Broker::simulated(fs::File::open("/dev/null")?, conn)?;
+    broker.start(&dir.0, &binary, &payload)?;
+    let end = Instant::now() + TIMEOUT;
+    while client.version().is_err() {
+        ensure!(Instant::now() < end && broker.alive(), "core unavailable");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    broker.stage(&client, &payload)?;
+    broker.verify(&client.get("/configs")?)?;
+    assert_eq!(original, fs::read_to_string(runtime)?);
+    drop(peer);
+    assert!(!broker.alive());
+    drop(broker);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "CI only, needs a disposable network namespace and the installed DEB"]
+fn isolated_linux_tun_cycle() -> Result<()> {
+    use std::process::Command;
+    if std::env::var_os("VERGE_NETNS_TEST").is_none() {
+        return Ok(());
+    }
+    ensure!(
+        fs::read_link("/proc/self/ns/net")? != fs::read_link("/proc/1/ns/net")?,
+        "refusing to modify host routes"
+    );
+    ensure!(
+        fs::read_dir("/sys/class/net")?
+            .all(|d| d.is_ok_and(|e| e.file_name() == "lo" || e.file_name() == "demo0")),
+        "unexpected host device"
+    );
+    // This test uses the runner's noninteractive sudo, never an app fallback.
+    // All known routes and dummy links exist exclusively inside unshare -n.
+    elevation::TEST_AUTH
+        .set(|uid, id| {
+            let mut cmd = Command::new("/usr/bin/sudo");
+            cmd.args([
+                "-n",
+                "/usr/bin/env",
+                &format!("PKEXEC_UID={uid}"),
+                "/usr/lib/clash-verge-slint/verge-tun",
+                &uid.to_string(),
+                id,
+            ]);
+            Ok(cmd)
+        })
+        .unwrap();
+    let routes = || -> Result<String> {
+        Ok(String::from_utf8(
+            Command::new("ip")
+                .args(["-4", "route", "show"])
+                .output()?
+                .stdout,
+        )?)
+    };
+    let before = routes()?;
+    ensure!(before.contains("demo0") && !before.contains("vslint"));
+    let dir = TempDir::new()?;
+    let id = dir.import("isolated")?;
+    let (mixed, controller) = free_ports()?;
+    let mut engine = Engine::new(dir.0.clone());
+    engine.start(&id, mixed, controller)?;
+    let client = engine.client().unwrap().clone();
+    client.select("isolated", "直连二")?;
+    engine.enable_tun("rule")?;
+    ensure!(
+        engine.elevated() && engine.running() && client.get("/configs")?["tun"]["enable"] == true
+    );
+    ensure!(routes()?.contains("dev vslint"));
+    ensure!(client.get("/proxies")?["proxies"]["isolated"]["now"] == "直连二");
+    engine.end_tun("rule")?;
+    ensure!(
+        engine.running() && !engine.elevated() && client.get("/configs")?["tun"]["enable"] == false
+    );
+    ensure!(routes()? == before);
+    ensure!(client.get("/proxies")?["proxies"]["isolated"]["now"] == "直连二");
+    engine.enable_tun("rule")?;
+    engine.stop();
+    ensure!(routes()? == before && !engine.running());
     Ok(())
 }

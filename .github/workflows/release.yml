@@ -67,6 +67,9 @@ jobs:
           - os: macos-15
             platform: macos-arm64
             asset: macOS-arm64.dmg
+          - os: ubuntu-22.04
+            platform: linux-x64
+            asset: linux-amd64.deb
     env:
       VERSION: ${{ needs.version.outputs.number }}
       CARGO_NET_RETRY: '5'
@@ -78,16 +81,119 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
-      - name: Fetch and verify Mihomo
-        run: python scripts/fetch-mihomo.py ${{ matrix.platform }}
-      - name: Build and test with locked dependencies
+      - name: Prepare Rust
         shell: bash
         run: |
           set -euo pipefail
           rustup toolchain install 1.100.1 --profile minimal
           rustup override set 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.platform }}
+          cache-on-failure: true
+          cache-bin: false
+          workspaces: |
+            . -> target
+            vendor/service -> ../../target-service
+      - name: Fetch and verify Mihomo
+        run: python scripts/fetch-mihomo.py ${{ matrix.platform }}
+
+      - name: Install Linux desktop and packaging dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            build-essential pkg-config dpkg-dev desktop-file-utils libssl-dev \
+            libglib2.0-dev libgtk-3-dev libxdo-dev libayatana-appindicator3-dev \
+            libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libfontconfig1-dev \
+            libfreetype6-dev libxcb1-dev libx11-dev libx11-xcb-dev libxi-dev \
+            libxcursor-dev libxrandr-dev libxinerama-dev libxrender-dev \
+            dbus-x11 dconf-gsettings-backend gsettings-desktop-schemas \
+            xdg-desktop-portal xvfb xauth xdotool fonts-noto-cjk
+          echo 'GSETTINGS_BACKEND=memory' >> "$GITHUB_ENV"
+
+      - name: Build and test with locked dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
           cargo build --release --locked
           cargo test --workspace --release --locked
+
+      - name: Exercise the bundled Mihomo on loopback
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          export VERGE_MIHOMO="$PWD/target/mihomo/verge-mihomo"
+          cargo test --release --locked --test real_mihomo -- --ignored --test-threads=1
+
+      - name: Build and verify the Linux package
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export VERGE_MIHOMO="$PWD/target/mihomo/verge-mihomo"
+          export VERGE_BIN="$PWD/target/release/verge-slint"
+          bash scripts/package-linux.sh
+          deb="dist/Clash-Verge-Slint-$VERSION-linux-amd64.deb"
+          test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+          test "$(dpkg-deb -f "$deb" Version)" = "$VERSION"
+          dpkg-deb --contents "$deb"
+          root=$(mktemp -d)
+          dpkg-deb -x "$deb" "$root"
+          app="$root/usr/lib/clash-verge-slint"
+          test -L "$root/usr/bin/clash-verge-slint"
+          test -x "$app/verge-slint"
+          test -x "$app/verge-mihomo"
+          cmp "$VERGE_BIN" "$app/verge-slint"
+          cmp "$VERGE_MIHOMO" "$app/verge-mihomo"
+          desktop-file-validate "$root/usr/share/applications/clash-verge-slint.desktop"
+          cmp "$PWD/target/release/verge-tun" "$app/verge-tun"
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends "./$deb"
+          test "$(stat -c '%u:%g:%a' /usr/lib/clash-verge-slint/verge-tun)" = 0:0:755
+          echo "TEST_APP=/usr/bin/clash-verge-slint" >> "$GITHUB_ENV"
+
+      - name: Exercise TUN and rollback inside a disposable network namespace
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/net/tun || sudo modprobe tun
+          testbin=$(cargo test --release --locked --test real_mihomo --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "real_mihomo") | .executable')
+          test -x "$testbin"
+          sudo unshare --net --mount --propagation private -- bash -eu -s -- "$(id -un)" "$testbin" <<'TEST'
+          mount -t sysfs sysfs /sys
+          ip link set lo up
+          ip link add demo0 type dummy
+          ip addr add 192.0.2.1/24 dev demo0
+          ip link set dev demo0 up
+          ip route add default via 192.0.2.2 dev demo0
+          runuser -u "$1" -- env VERGE_NETNS_TEST=1 VERGE_MIHOMO=/usr/lib/clash-verge-slint/verge-mihomo "$2" --ignored --exact isolated_linux_tun_cycle --nocapture
+          TEST
+
+      - name: Launch the packaged Linux window in an isolated session
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          export XDG_RUNTIME_DIR="$HOME/runtime" XDG_CONFIG_HOME="$HOME/config"
+          export XDG_DATA_HOME="$HOME/share" VERGE_DATA_DIR="$HOME/profile"
+          export XDG_SESSION_TYPE=x11 GSETTINGS_BACKEND=memory
+          unset WAYLAND_DISPLAY
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          timeout 60s xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -eu <<'SMOKE'
+          "$TEST_APP" &
+          pid=$!
+          trap 'kill -TERM "$pid" 2>/dev/null || true' EXIT
+          timeout 30s xdotool search --sync --onlyvisible --name '^Clash Verge Slint$'
+          sleep 2
+          kill -0 "$pid"
+          test -f "$VERGE_DATA_DIR/desktop.lock"
+          xdotool search --onlyvisible --name '^Clash Verge Slint$'
+          kill -TERM "$pid"
+          wait "$pid"
+          trap - EXIT
+          SMOKE
 
       - name: Build the on-demand Windows service and installer
         if: runner.os == 'Windows'
@@ -127,18 +233,17 @@ jobs:
           7z t $setup
           if ($LASTEXITCODE) { throw 'Installer integrity check failed' }
 
-      - name: Test local Mihomo and build the macOS disk image
+      - name: Build and verify the macOS disk image
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
           export VERGE_MIHOMO="$PWD/target/mihomo/verge-mihomo"
-          cargo test --release --locked --test real_mihomo -- --ignored --test-threads=1
           python -m venv "$RUNNER_TEMP/dmgbuild"
           source "$RUNNER_TEMP/dmgbuild/bin/activate"
           python -m pip install 'dmgbuild==1.6.5'
-          VERGE_BIN="$PWD/target/release/verge-slint" bash scripts/package-mac.sh
+          bash scripts/package-mac.sh
           bash scripts/package-dmg.sh
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -161,7 +266,7 @@ jobs:
           pattern: installer-*
           merge-multiple: true
           path: dist
-      - name: Publish both verified installers and SHA256SUMS.txt
+      - name: Publish all three verified installers and SHA256SUMS.txt
         working-directory: dist
         env:
           GH_REPO: ${{ github.repository }}
@@ -174,9 +279,11 @@ jobs:
           tag="v$VERSION"
           win="Clash-Verge-Slint-$VERSION-Windows-x64-Setup.exe"
           mac="Clash-Verge-Slint-$VERSION-macOS-arm64.dmg"
+          linux="Clash-Verge-Slint-$VERSION-linux-amd64.deb"
           test -s "$win"
           test -s "$mac"
-          sha256sum "$win" "$mac" > SHA256SUMS.txt
+          test -s "$linux"
+          sha256sum "$win" "$mac" "$linux" > SHA256SUMS.txt
           # Dispatch can create the tag only on the exact commit that was built.
           if [[ "$GITHUB_REF_TYPE" == branch ]]; then
             refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')
@@ -192,10 +299,10 @@ jobs:
             test -s "$RUNNER_TEMP/notes.md"
             notes=(--notes-file "$RUNNER_TEMP/notes.md")
           else
-            notes=(--generate-notes --notes 'Windows x64 请下载 Setup.exe，Apple Silicon 请下载 DMG。安装包已内置 Mihomo。Windows 包未签名，macOS 包采用本地签名，未经 Apple 公证。')
+            notes=(--generate-notes --notes 'Windows x64 请下载 Setup.exe，Apple Silicon 请下载 DMG，Ubuntu 和 Debian x86_64 请下载 DEB。安装包已内置 Mihomo。三端均支持按需启动 TUN。')
           fi
-          gh release create "$tag" "$win" "$mac" SHA256SUMS.txt --verify-tag \
+          gh release create "$tag" "$win" "$mac" "$linux" SHA256SUMS.txt --verify-tag \
             --title "Clash Verge Slint $tag" "${notes[@]}"
-          gh release download "$tag" --dir verify --pattern "$win" --pattern "$mac" --pattern SHA256SUMS.txt
+          gh release download "$tag" --dir verify --pattern "$win" --pattern "$mac" --pattern "$linux" --pattern SHA256SUMS.txt
           cmp SHA256SUMS.txt verify/SHA256SUMS.txt
           (cd verify && sha256sum --check SHA256SUMS.txt)

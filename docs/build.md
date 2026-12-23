@@ -24,7 +24,22 @@ bash scripts/package-mac.sh
 bash scripts/package-dmg.sh
 ```
 
-输出为 `dist/Clash Verge Slint.app` 和同目录的 DMG。脚本在创建镜像前检查架构和本地签名。重复打包时指定新的 `OUT_DIR`。运行 `bash scripts/check-ui.sh` 可在本机进行窗口验收，测试配置只有本地直连节点。验收构建会拦截系统代理、TUN 和自启操作，发布时不要启用 `qa` 特性。
+输出为 `dist/Clash Verge Slint.app` 和同目录的 DMG。打包脚本先生成随附网卡助手并将 SHA-256 写入客户端，创建镜像前再次核验。重复打包时指定新的 `OUT_DIR`。运行 `bash scripts/check-ui.sh` 可在本机进行窗口验收，测试配置只有本地直连节点。验收构建会拦截系统代理、TUN 和自启操作，发布时不要启用 `qa` 特性。
+
+### Linux amd64
+
+发布流程使用 Ubuntu 22.04 x86_64。请先安装桌面和打包依赖，完整清单见 [Release 工作流](../.github/workflows/release.yml)。
+
+```sh
+sudo apt install build-essential pkg-config dpkg-dev desktop-file-utils libssl-dev libglib2.0-dev libgtk-3-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev libx11-xcb-dev libxdo-dev libayatana-appindicator3-dev gsettings-desktop-schemas
+python3 scripts/fetch-mihomo.py linux-x64
+export VERGE_MIHOMO="$PWD/target/mihomo/verge-mihomo"
+cargo test --workspace --release --locked
+cargo test --release --locked --test real_mihomo -- --ignored --test-threads=1
+bash scripts/package-linux.sh
+```
+
+安装包位于 `dist/`。网卡助手由安装包放到 `/usr/lib/clash-verge-slint/verge-tun`。Linux CI 在临时网络命名空间里单独验证网卡与路由的创建和回收。
 
 ### Windows x64
 
@@ -44,6 +59,7 @@ $env:VERGE_MIHOMO = "$PWD\target\mihomo\verge-mihomo.exe"
 | `src/controller.rs`、`src/engine.rs`、`src/mihomo.rs` | 后台任务、内核生命周期及控制接口 |
 | `src/profiles.rs`、`crates/` | 配置、订阅与服务检测 |
 | `src/elevation.rs`、`src/tun_config.rs`、`vendor/service/` | Windows 服务、权限与 TUN 配置 |
+| `src/elevation_unix.rs`、`src/bin/verge-tun.rs`、`src/tun_device.rs`、`src/tun_ipc.rs` | macOS 和 Linux 按需授权、设备传递与路由管理 |
 | `tests/real_mihomo.rs` | 本地回环与配置切换集成测试 |
 
 ## 自动发行
@@ -52,4 +68,4 @@ $env:VERGE_MIHOMO = "$PWD\target\mihomo\verge-mihomo.exe"
 2. 在 `docs/releases/vX.Y.Z.md` 添加版本说明，将更改提交到默认分支。
 3. 在该提交创建并推送 `vX.Y.Z` 标签。也可以在默认分支手动运行 [Release 工作流](../.github/workflows/release.yml)。
 
-两个平台构建完成后，工作流会生成 SHA-256 校验文件、检查标签指向的提交并发布安装包。工作流使用仓库内置的 GitHub 令牌。仅发布步骤需要写权限。
+三个平台构建完成后，工作流会生成 SHA-256 校验文件、检查标签指向的提交并发布安装包。工作流使用仓库内置的 GitHub 令牌。仅发布步骤需要写权限。

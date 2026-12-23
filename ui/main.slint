@@ -4,6 +4,7 @@ export struct Row { key: string, title: string, detail: string, badge: string, v
 export struct NodeLine { start: int, count: int, selectable: bool }
 export struct Site { name: string, result: string, url: string, custom: bool }
 export struct Shortcut { group: string, node: string, selected: bool }
+
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("../assets/32x32.png");
     tooltip: "Clash Verge Slint";
@@ -360,6 +361,10 @@ export component App inherits Window {
     in property <string> uptime;
     in property <string> rule-count;
     in property <string> theme-mode:"system";
+    pure callback desktop-prefers-dark() -> bool;
+    private property <bool> desktop-dark: root.desktop-prefers-dark();
+    callback preference-changed();
+    changed desktop-dark => { root.preference-changed(); }
     private property <bool> reveal-ip;
     changed ip-address => { root.reveal-ip=false; }
     private property <bool> adding-site;
@@ -428,7 +433,7 @@ export component App inherits Window {
     function vpn() {
         if root.tun { root.action("tun-stop","",""); }
         else if root.online && root.windows-tun {root.action("tun-start","","");}
-        else if root.online {root.ask("tun-start","","开启虚拟网卡将改变系统路由，需要相应的系统权限。确定继续？");}
+        else if root.online {root.ask("tun-start","","开启 TUN 会临时调整路由。系统将请求管理员授权，关闭 TUN 后恢复普通内核。继续？");}
         else {root.notice="请先启动内核";root.error=true;}
     }
     private property <[string]> titles:["首页","代理组","订阅","连接","规则","日志","延迟测试","设置","解锁测试","代理集合","规则集合"];
@@ -729,7 +734,7 @@ export component App inherits Window {
                         VerticalLayout {padding:17px; spacing:4px;
                             Heading {text:"系统设置";}
                             Setting {label:root.recovery && !root.system-on ? "恢复系统代理" : "系统代理"; detail:root.recovery && !root.system-on ? "检测到备份，点击开关尝试恢复" : "使用本客户端的混合端口"; on:root.system-on; pressed=>{root.sys();}}
-                            Setting {label:"虚拟网卡模式";detail:root.windows-tun ? "开启时启动按需服务，关闭后恢复普通内核" : "通过 Mihomo TUN 接管流量，需要系统权限";on:root.tun;pressed=>{root.vpn();}}
+                            Setting {label:"虚拟网卡模式";detail:root.windows-tun ? "开启时启动按需服务，关闭后恢复普通内核" : "开启时请求系统授权，关闭后退出辅助程序";on:root.tun;pressed=>{root.vpn();}}
                             Setting {label:"开机自启";detail:"当前用户登录后启动 Clash Verge Slint";on:root.autostart;pressed=>{root.action("autostart","","");}}
                             Setting {label:"启动时运行内核";detail:"使用上次选中的配置，不自动更改系统代理";on:root.resume;pressed=>{root.action("resume","","");}}
                         }

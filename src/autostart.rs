@@ -103,6 +103,34 @@ pub fn set(on: bool) -> Result<()> {
     Ok(())
 }
 
+// Compare the whole entry, including the receipt marker, before removal.
+// Refuse symlinks and never overwrite a registration modified by another app.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn update_file(path: &Path, expected: &str, change: Option<bool>) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            ensure!(
+                meta.is_file() && meta.len() == expected.len() as u64,
+                "{CONFLICT}"
+            );
+            ensure!(fs::read(path)? == expected.as_bytes(), "{CONFLICT}");
+            if change == Some(false) {
+                fs::remove_file(path).context("移除登录项失败")?;
+                return Ok(false);
+            }
+            Ok(true)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            if change == Some(true) {
+                create_new(path, expected.as_bytes())?;
+                return Ok(true);
+            }
+            Ok(false)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use super::*;
@@ -135,30 +163,7 @@ mod platform {
             .context("找不到用户主目录")?
             .join("Library/LaunchAgents/io.vergeslint.desktop.plist");
         let expected = plist(record);
-        match fs::symlink_metadata(&path) {
-            Ok(meta) => {
-                ensure!(
-                    meta.is_file() && meta.len() == expected.len() as u64,
-                    "{CONFLICT}"
-                );
-                ensure!(fs::read(&path)? == expected.as_bytes(), "{CONFLICT}");
-                if change == Some(false) {
-                    fs::remove_file(path).context("移除登录项失败")?;
-                    return Ok(false);
-                }
-                Ok(true)
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                if change == Some(true) {
-                    // launchd discovers this file next login. Do not launch a
-                    // second instance, or unload the current process, here.
-                    create_new(&path, expected.as_bytes())?;
-                    return Ok(true);
-                }
-                Ok(false)
-            }
-            Err(e) => Err(e.into()),
-        }
+        update_file(&path, &expected, change)
     }
 
     #[test]
@@ -257,7 +262,119 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+use xdg as platform;
+
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod xdg {
+    use super::*;
+
+    // The desktop entry parser unescapes backslashes before interpreting
+    // double quotes, then expands field codes. Exec never invokes a shell.
+    fn desktop_entry(record: &Registration) -> Result<String> {
+        let exe = &record.exe;
+        ensure!(
+            Path::new(exe).is_absolute() && !exe.chars().any(char::is_control),
+            "登录路径无效"
+        );
+        ensure!(!exe.contains('='), "桌面登录项不支持包含等号的程序路径");
+        let mut escaped = String::new();
+        for c in exe.chars() {
+            match c {
+                '\\' => escaped.push_str(r"\\\\"),
+                '"' | '$' | '`' => {
+                    escaped.push_str(r"\\");
+                    escaped.push(c);
+                }
+                '%' => escaped.push_str("%%"),
+                _ => escaped.push(c),
+            }
+        }
+        Ok(format!(
+            r#"[Desktop Entry]
+Type=Application
+Name=Clash Verge Slint
+Icon=clash-verge-slint
+Exec="{escaped}"
+Terminal=false
+X-Clash-Verge-Slint-Id={:016x}
+"#,
+            record.id
+        ))
+    }
+
+    fn update_in(config: &Path, record: &Registration, change: Option<bool>) -> Result<bool> {
+        ensure!(config.is_absolute(), "登录项目录无效");
+        let path = config.join("autostart/clash-verge-slint.desktop");
+        update_file(&path, &desktop_entry(record)?, change)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn update(record: &Registration, change: Option<bool>) -> Result<bool> {
+        let config = dirs::config_dir().context("找不到当前用户的配置目录")?;
+        update_in(&config, record, change)
+    }
+
+    #[test]
+    fn desktop_exec_treats_path_as_one_literal_argument() -> Result<()> {
+        let mut record = Registration {
+            exe: r#"/opt/测试 A/"$`\%U; &/verge-slint"#.into(),
+            id: 1,
+        };
+        let entry = desktop_entry(&record)?;
+        assert_eq!(
+            entry.lines().find(|line| line.starts_with("Exec=")),
+            Some(r#"Exec="/opt/测试 A/\\"\\$\\`\\\\%%U; &/verge-slint""#)
+        );
+        assert!(entry.contains("X-Clash-Verge-Slint-Id=0000000000000001\n"));
+        for invalid in ["relative", "/opt/a=b", "/tmp/A\nExec=extra", "/tmp/\0"] {
+            record.exe = invalid.into();
+            assert!(desktop_entry(&record).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn desktop_registration_respects_receipt_and_existing_files() -> Result<()> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = std::env::temp_dir().join(format!("verge-xdg-{:032x}", rand::random::<u128>()));
+        fs::create_dir(&dir)?;
+        let path = dir.join("autostart/clash-verge-slint.desktop");
+        let mut record = Registration {
+            exe: "/usr/lib/clash-verge-slint/verge-slint".into(),
+            id: 42,
+        };
+        assert!(!update_in(&dir, &record, None)?);
+        assert!(!dir.join("autostart").exists());
+        assert!(update_in(&dir, &record, Some(true))?);
+        assert!(update_in(&dir, &record, None)?);
+        assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
+        let original = fs::read(&path)?;
+        record.id += 1;
+        assert!(update_in(&dir, &record, Some(false)).is_err());
+        assert_eq!(fs::read(&path)?, original);
+        record.id -= 1;
+        assert!(!update_in(&dir, &record, Some(false))?);
+        assert!(!path.exists());
+        fs::write(&path, "Hidden=true\n")?;
+        for change in [None, Some(true), Some(false)] {
+            assert!(update_in(&dir, &record, change).is_err());
+        }
+        assert_eq!(fs::read_to_string(&path)?, "Hidden=true\n");
+        fs::remove_file(&path)?;
+        let other = dir.join("other.desktop");
+        fs::write(&other, &original)?;
+        symlink(&other, &path)?;
+        assert!(update_in(&dir, &record, Some(false)).is_err());
+        assert!(path.is_symlink());
+        assert_eq!(fs::read(other)?, original);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod platform {
     use super::*;
     pub(super) fn update(_: &Registration, _: Option<bool>) -> Result<bool> {

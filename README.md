@@ -5,7 +5,7 @@
 </h1>
 
 <p align="center">
-  用 Rust 和 Slint 编写的 Mihomo 桌面客户端，支持 Windows 和 macOS。
+  用 Rust 和 Slint 编写的 Mihomo 桌面客户端，支持 Windows、macOS 和 Linux。
 </p>
 
 <p align="center">
@@ -34,14 +34,15 @@ Clash Verge Slint 是基于 Clash Verge Rev 的独立社区项目。它保留了
 
 ## 下载安装
 
-从 [GitHub Releases](https://github.com/coderlianggq/clash-verge-slint/releases/latest) 获取对应平台的安装包。两个版本均内置 [Mihomo v1.19.35](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35)。
+从 [GitHub Releases](https://github.com/coderlianggq/clash-verge-slint/releases/latest) 获取对应平台的安装包。三个安装包均内置 [Mihomo v1.19.35](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35)。
 
 | 平台 | 选择文件 | 安装方法 |
 | --- | --- | --- |
 | Windows 10 及以上 · x64 | `Windows-x64-Setup.exe` 结尾 | 退出旧版后运行安装向导。默认创建桌面快捷方式。安装 TUN 服务时需要管理员授权。 |
 | macOS · Apple Silicon | `macOS-arm64.dmg` 结尾 | 打开镜像，将 Clash Verge Slint 拖入「应用程序」。 |
+| Linux · Ubuntu / Debian x86_64 | `linux-amd64.deb` 结尾 | 在下载目录运行 `sudo apt install ./Clash-Verge-Slint-0.1.0-linux-amd64.deb`。 |
 
-Windows 安装包未做 Authenticode 签名。macOS 应用采用本地签名，尚未经过 Apple 公证。请核对发布页提供的 `SHA256SUMS.txt`。当前没有 iOS、Linux、Intel Mac 或 Windows ARM64 安装包。
+下载后可使用发布页的 `SHA256SUMS.txt` 核对安装包。Linux 桌面集成及各平台的授权方式见[使用指南](./docs/guide.md)。
 
 ## 第一次使用
 
@@ -49,7 +50,7 @@ Windows 安装包未做 Authenticode 签名。macOS 应用采用本地签名，�
 2. 点击「启动」，在「代理」中展开代理组，选择节点或进行延迟测试。
 3. 按需打开「系统代理」。只想让某个应用使用代理时，可把它的 HTTP 或 SOCKS 代理指向 `127.0.0.1:17897`。
 
-Windows 还可以开启「虚拟网卡模式」。服务仅在使用 TUN 时运行，关闭后恢复普通内核。macOS 版目前没有集成 TUN 提权服务。
+三端都可以在首页或设置中开启「虚拟网卡模式」。Windows 在安装时授权，按需启动 TUN 服务。macOS 和 Linux 在开启 TUN 时申请系统授权，使用临时网卡助手。关闭 TUN 后恢复普通内核。
 
 ## 功能
 
@@ -70,7 +71,7 @@ cargo build --release --locked
 cargo test --workspace --release --locked
 ```
 
-运行代理功能需要随附内核。请参阅[构建指南](./docs/build.md)和 [Windows 安装器说明](./scripts/setup-windows.md)。推送与项目版本一致的 `vX.Y.Z` 标签后，[GitHub Actions](./.github/workflows/release.yml) 会构建两个平台的安装包，生成校验文件并发布 Release。
+运行代理功能需要随附内核。请参阅[构建指南](./docs/build.md)和 [Windows 安装器说明](./scripts/setup-windows.md)。推送与项目版本一致的 `vX.Y.Z` 标签后，[GitHub Actions](./.github/workflows/release.yml) 会构建三个平台的安装包，生成校验文件并发布 Release。
 
 ## 致谢与许可
 

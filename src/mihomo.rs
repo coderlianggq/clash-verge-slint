@@ -61,7 +61,6 @@ fn check_status(status: u16) -> Result<()> {
 
 // Never include a raw diagnostic in the UI. Core logs can contain peer
 // addresses, subscription URLs, paths and credentials.
-#[cfg(any(windows, test))]
 fn tun_diagnostic(line: &str) -> Option<&'static str> {
     let text = line.to_ascii_lowercase();
     let text = text.strip_prefix("[error] ").unwrap_or(&text);
@@ -268,14 +267,13 @@ impl Client {
         self.patch("/configs", json!({ "tun": { "enable": enabled } }))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, unix))]
     pub fn prepare_tun(&self, payload: &str) -> Result<()> {
         ensure!(!payload.trim().is_empty(), "临时 TUN 配置不能为空");
         self.put("/configs?force=true", json!({ "payload": payload }))
             .context("无法载入临时 TUN 配置，请检查 DNS 和路由设置")
     }
 
-    #[cfg(any(windows, test))]
     pub fn enable_tun_checked(&self) -> Result<()> {
         // A dedicated socket keeps only this attempt's logs. It is dropped on
         // all exits, including HTTP errors, with no background reader to join.

@@ -24,6 +24,11 @@ TARGETS = {
         "82964a173f0c8741e22cf361dd9b78da1e8840c02ec0a1af6b5aa849a684aed7",
         "059cdc6ea7b10b4fdbf61be6541160a833a095f53ba1618aec3363a8c37c0f05",
     ),
+    "linux-x64": (
+        f"mihomo-linux-amd64-compatible-{VERSION}.gz",
+        "798912cbd19709af3851cfa774870c60750f6475d78dbf3379b56c68cd81ed6f",
+        "ca4825ba317d5c3bdc0822e64216c0f103fa58e4d80e1b2ee38f4e6f073526d4",
+    ),
 }
 
 

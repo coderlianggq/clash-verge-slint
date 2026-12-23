@@ -513,6 +513,11 @@ pub fn prepare(
             _ => None,
         })
         .unwrap_or_default();
+    // File descriptors belong to this process. A subscription must never choose one.
+    tun.retain(|k, _| {
+        !k.as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("file-descriptor"))
+    });
     tun.insert("enable".into(), false.into());
     tun.entry("auto-route".into()).or_insert(true.into());
     tun.entry("auto-detect-interface".into())
@@ -691,7 +696,7 @@ external-ui: 'profiles'
 allow-lan: true
 secret: insecure
 dns: {enable: true, listen: '0.0.0.0:53', nameserver: [1.1.1.1]}
-tun: {enable: true, stack: mixed}
+tun: {enable: true, stack: mixed, file-descriptor: 7}
 rule-providers: {one: {type: http, path: ../unsafe.yaml, url: 'https://example.invalid/r'}}
 "#;
         let p = tmp.local(src);
@@ -717,6 +722,7 @@ rule-providers: {one: {type: http, path: ../unsafe.yaml, url: 'https://example.i
         assert_eq!(cfg["dns"]["nameserver"][0], "1.1.1.1");
         assert_eq!(cfg["tun"]["enable"], false);
         assert_eq!(cfg["tun"]["stack"], "mixed");
+        assert!(cfg["tun"].get("file-descriptor").is_none());
         assert_eq!(cfg["rules"][0], "MATCH,DIRECT");
         assert!(cfg["rule-providers"]["one"].get("path").is_none());
         assert_eq!(fs::read_to_string(path(dir, &p.id))?, src);

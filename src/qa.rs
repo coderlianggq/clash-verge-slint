@@ -23,6 +23,7 @@ fn check_theme(dir: &std::path::Path, choice: &str) {
     assert_eq!(cfg.theme_mode.name(), choice);
     let native = p.window().with_winit_window(|w| w.theme()).flatten();
     let expected = match choice {
+        "system" if cfg!(target_os = "linux") => p.invoke_desktop_prefers_dark(),
         "system" => native.expect("missing native theme") == Theme::Dark,
         "light" => false,
         "dark" => true,

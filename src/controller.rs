@@ -172,7 +172,9 @@ impl Worker {
             #[cfg(windows)]
             service_mode: crate::elevation::status(),
             #[cfg(not(windows))]
-            service_mode: if self.engine.client().is_some() {
+            service_mode: if self.engine.elevated() {
+                "按需 TUN"
+            } else if self.engine.client().is_some() {
                 "普通内核"
             } else {
                 "未运行"
@@ -478,7 +480,6 @@ impl Worker {
         }
         Ok(())
     }
-    #[cfg(windows)]
     fn revert_tun(&mut self) -> Result<()> {
         self.tun = false;
         self.reset();
@@ -491,13 +492,16 @@ impl Worker {
         result
     }
 
-    #[cfg(windows)]
-    fn windows_tun(&mut self, op: &str) -> Result<()> {
+    fn switch_tun(&mut self, op: &str) -> Result<()> {
         match op {
             "tun-start" => {
                 ensure!(!self.engine.elevated() && !self.tun, "TUN 已开启");
                 self.client()?;
-                notify("正在启动 TUN 服务…");
+                notify(if cfg!(windows) {
+                    "正在启动 TUN 服务…"
+                } else {
+                    "请在系统窗口中授权启动 TUN…"
+                });
                 self.reset();
                 let result = self.engine.enable_tun(&self.mode);
                 self.home.restarted();
@@ -678,16 +682,7 @@ impl Worker {
                 self.clear_probes();
                 self.refresh_core()?;
             }
-            #[cfg(windows)]
-            "tun-start" | "tun-stop" => self.windows_tun(op)?,
-            #[cfg(not(windows))]
-            "tun-start" | "tun-stop" => {
-                let enable = op == "tun-start";
-                self.client()?.set_tun(enable)?;
-                self.home.invalidate(false);
-                self.refresh_core()?;
-                ensure!(self.tun == enable, "TUN 状态未改变，请检查系统权限");
-            }
+            "tun-start" | "tun-stop" => self.switch_tun(op)?,
             "system" => {
                 ensure!(
                     !self.owns_proxy || self.backup(),
@@ -847,7 +842,6 @@ impl Worker {
                         break;
                     }
                     if let Err(e) = self.action(&op, a, b) {
-                        #[cfg(windows)]
                         if op.starts_with("tun-") {
                             // Retain the last failed check when the live log page was closed.
                             // Only short diagnostics constructed here; no raw YAML or core logs.
@@ -910,7 +904,6 @@ impl Worker {
                 }
                 // A service-side core restart reloads the staged, disabled config.
                 // Release the service if a refresh reports that TUN is no longer active.
-                #[cfg(windows)]
                 if self.engine.elevated() && (!self.tun || !self.engine.running()) {
                     match self.revert_tun() {
                         Ok(()) => fail(anyhow::anyhow!("TUN 已停止，已恢复普通内核")),

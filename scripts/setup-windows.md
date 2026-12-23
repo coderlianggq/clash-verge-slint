@@ -40,7 +40,7 @@ makensis.exe /WX .\scripts\setup-windows.nsi
 if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
 ```
 
-输出为 `dist\Clash-Verge-Slint-0.1.0-Windows-x64-Setup.exe`。当前构建不附带 Authenticode 签名，请核验安装包来源和校验值后再授权。
+输出为 `dist\Clash-Verge-Slint-0.1.0-Windows-x64-Setup.exe`。请核验安装包来源和校验值后再授权。
 
 ## 使用已编译的程序
 

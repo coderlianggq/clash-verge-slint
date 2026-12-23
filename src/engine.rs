@@ -97,6 +97,16 @@ impl ManagedChild {
     }
 
     pub(crate) fn launch(binary: &Path, dir: &Path, config: &Path, test: bool) -> Result<Self> {
+        Self::launch_inner(binary, dir, config, test, None)
+    }
+
+    pub(crate) fn launch_inner(
+        binary: &Path,
+        dir: &Path,
+        config: &Path,
+        test: bool,
+        _tun_fd: Option<i32>,
+    ) -> Result<Self> {
         let mut cmd = Command::new(binary);
         cmd.current_dir(dir)
             .arg("-d")
@@ -126,6 +136,26 @@ impl ManagedChild {
             cmd.current_dir(binary.parent().context("内核路径无效")?);
             for key in ["VERGE_MIHOMO", "VERGE_DATA_DIR", "GODEBUG", "GOTRACEBACK"] {
                 cmd.env_remove(key);
+            }
+        }
+        #[cfg(unix)]
+        if let Some(fd) = _tun_fd {
+            use std::os::unix::process::CommandExt;
+            ensure!(fd >= 3, "无效的 TUN 描述符");
+            // SAFETY: only async-signal-safe calls after fork. The broker
+            // owns the descriptor until spawn returns. Do not expose it to
+            // unrelated subprocesses of the desktop.
+            unsafe {
+                cmd.pre_exec(move || {
+                    if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    #[cfg(target_os = "linux")]
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
             }
         }
         let child = cmd
@@ -214,7 +244,6 @@ impl Drop for ManagedChild {
 
 // A TUN transition restarts the child. Do not depend on the subscription
 // having enabled the core's on-disk store-selected preference.
-#[cfg(any(windows, test))]
 fn manual_selections(proxies: &serde_json::Value) -> Vec<(String, String)> {
     proxies["proxies"]
         .as_object()
@@ -232,7 +261,6 @@ fn manual_selections(proxies: &serde_json::Value) -> Vec<(String, String)> {
         })
         .collect()
 }
-#[cfg(windows)]
 fn restore_selections(client: &Client, previous: &[(String, String)]) -> Result<()> {
     if previous.is_empty() {
         return Ok(());
@@ -254,9 +282,7 @@ fn restore_selections(client: &Client, previous: &[(String, String)]) -> Result<
 
 struct Session {
     process: Option<ManagedChild>,
-    #[cfg(windows)]
     broker: Option<crate::elevation::Broker>,
-    #[cfg(windows)]
     selections: Vec<(String, String)>,
     client: Client,
     binary: PathBuf,
@@ -285,8 +311,7 @@ impl Engine {
         };
         // A probe must not consume the session. Its owner still has to
         // restore the system proxy and remove runtime credentials.
-        #[cfg(windows)]
-        if let Some(broker) = &session.broker {
+        if let Some(broker) = &mut session.broker {
             return broker.alive();
         }
         session.process.as_mut().is_some_and(|p| !p.finished())
@@ -327,9 +352,7 @@ impl Engine {
             Ok(process) => {
                 self.session = Some(Session {
                     process: Some(process),
-                    #[cfg(windows)]
                     broker: None,
-                    #[cfg(windows)]
                     selections: Vec::new(),
                     client,
                     binary,
@@ -346,12 +369,10 @@ impl Engine {
         }
     }
 
-    #[cfg(windows)]
     pub fn elevated(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.broker.is_some())
     }
 
-    #[cfg(windows)]
     pub fn enable_tun(&mut self, mode: &str) -> Result<()> {
         use crate::{elevation::Broker, tun_config};
         let s = self.session.as_mut().context("请先启动内核")?;
@@ -359,17 +380,23 @@ impl Engine {
         let path = self.dir.join("runtime.yaml");
         let original = fs::read_to_string(&path).context("请重新启动内核")?;
         // Do not interrupt a working proxy on a failed service preflight.
+        #[cfg(windows)]
         let _runtime = crate::trusted_core::checked_runtime(&path)?;
+        #[cfg(windows)]
         crate::elevation::ensure_exclusive(
             s.process.as_ref().context("普通内核已停止")?.child.id(),
         )?;
+        let payload = tun_config::prepare(&original, mode)?;
+        #[cfg(windows)]
         let broker = Broker::authorize(&self.dir)?;
+        #[cfg(unix)]
+        let broker = Broker::authorize(&payload)?;
         ensure!(
             fs::read(&path)? == original.as_bytes(),
             "配置已变化，请重新启动内核"
         );
-        let payload = tun_config::prepare(&original, mode)?;
         s.selections = manual_selections(&s.client.get("/proxies")?);
+        #[cfg(windows)]
         drop(_runtime);
         s.broker = Some(broker);
         drop(s.process.take());
@@ -389,9 +416,15 @@ impl Engine {
                 sleep(Duration::from_millis(120));
             }
             // The service staged the temporary configuration with TUN disabled.
+            #[cfg(unix)]
+            broker.stage(&s.client, &payload)?;
             let view = s.client.get("/configs")?;
+            #[cfg(windows)]
             tun_config::verify(&view)?;
+            #[cfg(unix)]
+            broker.verify(&view)?;
             restore_selections(&s.client, &s.selections)?;
+            #[cfg(windows)]
             broker.arm()?;
             s.client.enable_tun_checked()?;
             // The core's positive readback completes startup even with the panel closed.
@@ -408,7 +441,6 @@ impl Engine {
         Ok(())
     }
 
-    #[cfg(windows)]
     pub fn end_tun(&mut self, mode: &str) -> Result<()> {
         let Some(s) = self.session.as_mut() else {
             return Ok(());
@@ -416,7 +448,9 @@ impl Engine {
         let Some(broker) = s.broker.take() else {
             return Ok(());
         };
-        // Best effort graceful Wintun shutdown, followed by stopping the authenticated service session.
+        #[cfg(unix)]
+        let mut broker = broker;
+        // Best effort graceful TUN shutdown, followed by stopping the authenticated service session.
         // Re-use the original runtime, never the temporary DNS or TUN settings.
         if broker.alive() {
             let _ = s.client.set_tun(false);
@@ -451,7 +485,6 @@ impl Engine {
     }
 
     pub fn reload(&self, id: &str) -> Result<()> {
-        #[cfg(windows)]
         ensure!(!self.elevated(), "切换配置前请先关闭 TUN");
         let s = self.session.as_ref().context("内核未运行")?;
         let config = self.dir.join("runtime.yaml");
@@ -483,8 +516,9 @@ impl Engine {
     pub fn stop(&mut self) {
         if let Some(session) = self.session.take() {
             // Hold the directory lock until the process exits and secret is removed.
-            #[cfg(windows)]
             if let Some(broker) = session.broker {
+                #[cfg(unix)]
+                let mut broker = broker;
                 if broker.alive() {
                     let _ = session.client.set_tun(false);
                 }

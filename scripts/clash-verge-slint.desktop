@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Clash Verge Slint
+GenericName=Proxy Manager
+GenericName[zh_CN]=代理管理器
+Comment=Manage Mihomo profiles, proxies and connections
+Comment[zh_CN]=管理 Mihomo 订阅、代理节点和网络连接
+Exec=/usr/bin/clash-verge-slint
+TryExec=/usr/bin/clash-verge-slint
+Icon=clash-verge-slint
+Terminal=false
+Categories=Network;
+Keywords=Clash;Verge;Mihomo;Proxy;
+Keywords[zh_CN]=Clash;Verge;Mihomo;代理;订阅;

@@ -7,6 +7,9 @@ mod dashboard;
 mod data;
 #[cfg(windows)]
 mod elevation;
+#[cfg(unix)]
+#[path = "elevation_unix.rs"]
+mod elevation;
 mod engine;
 mod home;
 mod metrics;
@@ -23,8 +26,9 @@ mod sysproxy;
 mod theme;
 #[cfg(windows)]
 mod trusted_core;
-#[cfg(any(windows, test))]
 mod tun_config;
+#[cfg(unix)]
+mod tun_ipc;
 slint::include_modules!();
 
 use anyhow::{Context, Result};
@@ -51,6 +55,22 @@ fn model<T: 'static + Clone>(items: Vec<T>) -> ModelRc<T> {
 }
 fn send(tx: &Sender<Msg>, op: &str, a: &str, b: &str) {
     let _ = tx.send(Msg::Action(op.to_owned(), a.to_owned(), b.to_owned()));
+}
+fn copy_text(text: String) -> Result<()> {
+    // On X11 the owner must stay alive to fulfil future selection requests.
+    #[cfg(target_os = "linux")]
+    {
+        thread_local! {static OWNER: RefCell<Option<arboard::Clipboard>> = const {RefCell::new(None)};}
+        OWNER.with_borrow_mut(|owner| {
+            if owner.is_none() {
+                *owner = Some(arboard::Clipboard::new()?);
+            }
+            owner.as_mut().unwrap().set_text(text)?;
+            Ok(())
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    Ok(arboard::Clipboard::new()?.set_text(text)?)
 }
 fn dialog_error(message: &str) {
     rfd::MessageDialog::new()
@@ -127,7 +147,7 @@ fn dispatch(op: SharedString, a: SharedString, b: SharedString) {
                 ui.note("无法打开配置目录".into(), true);
             }
         }
-        "copy" => match arboard::Clipboard::new().and_then(|mut c| c.set_text(a.to_string())) {
+        "copy" => match copy_text(a.to_string()) {
             Ok(()) => ui.note("已复制到剪贴板".into(), false),
             Err(_) => ui.note("无法访问剪贴板".into(), true),
         },
@@ -397,14 +417,14 @@ fn run() -> Result<()> {
             }
         })
     });
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     let mut signals = signal_hook::iterator::Signals::new([
         signal_hook::consts::SIGINT,
         signal_hook::consts::SIGTERM,
         signal_hook::consts::SIGHUP,
     ])?;
     let (tx, worker) = controller::start(dir.clone(), cfg);
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     {
         let shutdown = tx.clone();
         std::thread::spawn(move || {
@@ -427,7 +447,9 @@ fn run() -> Result<()> {
         host.open(0)?;
     }
     HOST.with_borrow_mut(|slot| *slot = Some(host));
-    let result = slint::run_event_loop();
+    // A Linux desktop need not provide a StatusNotifier host. Keep the tray
+    // process alive for a second launch to re-open the panel in that case.
+    let result = slint::run_event_loop_until_quit();
     HOST.with_borrow_mut(|slot| *slot = None);
     let _ = tx.send(Msg::Exit);
     let _ = worker.join();

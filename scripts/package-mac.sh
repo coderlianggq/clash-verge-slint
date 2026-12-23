@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build on Apple Silicon, or set VERGE_BIN to package a prebuilt arm64 executable.
+# Build on Apple Silicon. The desktop binary binds to the signed TUN helper.
 # VERGE_MIHOMO must point to a local, uncompressed arm64 Mihomo executable.
 set -euo pipefail
 
@@ -22,15 +22,10 @@ core=${VERGE_MIHOMO:-}
 [[ -n "$core" ]] || fail "Set VERGE_MIHOMO to a local Mihomo executable."
 [[ "$core" == /* ]] || core="$PWD/$core"
 require_arm64 "$core"
-binary=${VERGE_BIN:-}
-if [[ -z "$binary" ]]; then
-    target=${CARGO_TARGET_DIR:-"$root/target"}
-    [[ "$target" == /* ]] || target="$PWD/$target"
-    (cd "$root" && CARGO_TARGET_DIR="$target" cargo build --release --locked)
-    binary="$target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release/verge-slint"
-fi
-[[ "$binary" == /* ]] || binary="$PWD/$binary"
-require_arm64 "$binary"
+[[ -z "${VERGE_BIN:-}" ]] || fail "Unset VERGE_BIN. The Mac client must be built against its signed helper."
+target=${CARGO_TARGET_DIR:-"$root/target"}
+[[ "$target" == /* ]] || target="$PWD/$target"
+release="$target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 version=$(/usr/bin/awk -F '"' '/^version[[:space:]]*=/ { print $2; exit }' "$root/Cargo.toml")
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Expected a numeric x.y.z package version."
 
@@ -41,7 +36,24 @@ app="$stage/$name"
 macos="$app/Contents/MacOS"
 resources="$app/Contents/Resources"
 mkdir -p "$macos" "$resources"
-/usr/bin/install -m 755 "$binary" "$macos/verge-slint"
+
+# Sign only the staged copy. Cargo's output must stay intact for future builds.
+unset VERGE_TUN_HELPER_SHA256
+(cd "$root" && CARGO_TARGET_DIR="$target" cargo build --release --locked --bin verge-tun)
+require_arm64 "$release/verge-tun"
+helper="$macos/verge-tun"
+/usr/bin/install -m 755 "$release/verge-tun" "$helper"
+/usr/bin/codesign --force --sign - --timestamp=none --identifier io.vergeslint.desktop.tun "$helper"
+/usr/bin/codesign --verify --strict "$helper"
+helper_digest() {
+    /usr/bin/shasum -a 256 < "$helper" | /usr/bin/awk '{print $1}'
+}
+digest=$(helper_digest)
+[[ "$digest" =~ ^[0-9a-f]{64}$ ]] || fail "Invalid helper digest."
+(cd "$root" && CARGO_TARGET_DIR="$target" VERGE_TUN_HELPER_SHA256="$digest" \
+    cargo build --release --locked --bin verge-slint)
+require_arm64 "$release/verge-slint"
+/usr/bin/install -m 755 "$release/verge-slint" "$macos/verge-slint"
 /usr/bin/install -m 755 "$core" "$macos/verge-mihomo"
 /usr/bin/install -m 644 "$root/assets/icon.icns" "$resources/icon.icns"
 /usr/bin/install -m 644 "$root/LICENSE" "$resources/LICENSE"
@@ -74,5 +86,7 @@ PLIST
 /usr/bin/codesign --force --sign - --timestamp=none --identifier io.vergeslint.desktop.mihomo "$macos/verge-mihomo"
 /usr/bin/codesign --force --sign - --timestamp=none "$app"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$app"
+[[ "$(helper_digest)" == "$digest" ]] || fail "The signed helper changed after the client build."
+LC_ALL=C /usr/bin/grep -aFq "$digest" "$macos/verge-slint" || fail "Missing embedded helper digest."
 mv "$app" "$destination"
 printf '%s\n' "$destination"

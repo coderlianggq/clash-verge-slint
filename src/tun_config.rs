@@ -1,4 +1,4 @@
-//! Windows TUN preflight. Build a temporary controller payload from the last
+//! Common TUN preflight. Build a temporary controller payload from the last
 //! validated runtime, leaving the original available for rollback and shutdown.
 use anyhow::{Result, anyhow, bail};
 use serde_yaml::{Mapping, Value};
@@ -75,6 +75,7 @@ pub fn prepare(runtime: &str, mode: &str) -> Result<String> {
 }
 
 /// Check that Mihomo staged the routing options without activating TUN.
+#[cfg(any(windows,test))]
 pub fn verify(view: &serde_json::Value) -> Result<()> {
     let tun = &view["tun"];
     if tun["enable"].as_bool() != Some(false)

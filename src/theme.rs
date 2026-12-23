@@ -70,6 +70,39 @@ fn current(panel: &App) -> Mode {
     Mode::parse(panel.get_theme_mode().as_str()).unwrap_or_default()
 }
 
+// On Linux, winit cannot report the desktop appearance reliably on X11 or
+// Wayland. Slint 1.19 subscribes to the XDG settings portal, but exposes its
+// raw signal only in the generated-code API. Read it in a pure binding so
+// changing Palette.color-scheme for a manual override cannot disconnect it.
+#[cfg(target_os = "linux")]
+fn watch_desktop(panel: &App) {
+    use slint::private_unstable_api::{ensure_context, re_exports::ColorScheme};
+    let Ok(context) = ensure_context() else {
+        return;
+    };
+    panel.on_desktop_prefers_dark(move || context.color_scheme(None) == ColorScheme::Dark);
+    let weak = panel.as_weak();
+    panel.on_preference_changed(move || {
+        if let Some(panel) = weak.upgrade() {
+            sync_window(&panel, current(&panel));
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+fn sync_window(panel: &App, mode: Mode) {
+    let system = if panel.invoke_desktop_prefers_dark() {
+        Theme::Dark
+    } else {
+        Theme::Light
+    };
+    panel.set_dark(mode.dark(Some(system)));
+    let _ = panel
+        .window()
+        .with_winit_window(|w| w.set_theme(mode.native().or(Some(system))));
+}
+
+#[cfg(not(target_os = "linux"))]
 fn sync_window(panel: &App, mode: Mode) {
     let observed = panel
         .window()
@@ -92,12 +125,15 @@ pub fn apply(panel: &App, mode: Mode) {
 /// Installed once on the disposable panel. Winit delivers OS appearance
 /// changes through its existing event loop on Windows and macOS.
 pub fn install(panel: &App, mode: Mode) {
+    #[cfg(target_os = "linux")]
+    watch_desktop(panel);
     panel.set_theme_mode(mode.name().into());
     sync_window(panel, mode);
     let weak = panel.as_weak();
     let mut first_frame = true;
     panel.window().on_winit_window_event(move |_, event| {
         match event {
+            #[cfg(not(target_os = "linux"))]
             WindowEvent::ThemeChanged(theme) => {
                 if let Some(panel) = weak.upgrade() {
                     let mode = current(&panel);
@@ -116,6 +152,7 @@ pub fn install(panel: &App, mode: Mode) {
                     sync_window(&panel, current(&panel));
                 }
             }
+            #[cfg(not(target_os = "linux"))]
             WindowEvent::Focused(true) => {
                 if let Some(panel) = weak.upgrade()
                     && current(&panel) == Mode::System

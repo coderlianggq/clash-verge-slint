@@ -7,7 +7,7 @@ out=${OUT_DIR:-"$scripts/../dist"}
 product='Clash Verge Slint'
 app="$out/$product.app"
 codesign --verify --deep --strict "$app"
-for binary in verge-slint verge-mihomo; do
+for binary in verge-slint verge-mihomo verge-tun; do
     test -x "$app/Contents/MacOS/$binary"
     lipo "$app/Contents/MacOS/$binary" -verify_arch arm64
 done

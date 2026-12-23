@@ -23,7 +23,7 @@ pub fn still_points_here(dir: &Path) -> Result<bool> {
     saved.original.references(saved.port)
 }
 
-#[cfg(any(windows, target_os = "macos", test))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
 fn local_host(value: &str) -> Result<bool> {
     let host = value.trim();
     ensure!(!host.is_empty(), "代理主机名为空");
@@ -64,6 +64,8 @@ fn wininet_targets(server: &str, port: u16) -> Result<bool> {
 }
 
 pub fn enable(dir: &Path, port: u16) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    platform::check_session(port)?;
     turn_on::<platform::Settings>(dir, port)
 }
 
@@ -726,7 +728,11 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+#[path = "sysproxy_linux.rs"]
+mod platform;
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod platform {
     use super::*;
     #[derive(Serialize, Deserialize, PartialEq, Eq)]
