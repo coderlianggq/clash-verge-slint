@@ -2,6 +2,11 @@
 //! endpoint. The only accepted requests are a bounded list of numeric networks
 //! on our fresh device, then shutdown. Mihomo stays in the user's session.
 #[cfg(unix)]
+#[macro_use]
+#[allow(dead_code)]
+#[path = "../i18n.rs"]
+mod i18n;
+#[cfg(unix)]
 #[path = "../tun_ipc.rs"]
 mod ipc;
 #[cfg(unix)]

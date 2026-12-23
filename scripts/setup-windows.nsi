@@ -20,11 +20,14 @@ Var DesktopSelected
 Var DesktopOption
 !define APP_LINK "$SMPROGRAMS\Clash Verge Slint\Clash Verge Slint.lnk"
 !define DESKTOP_LINK "$DESKTOP\Clash Verge Slint.lnk"
-!define LINK_COMMENT "启动 Clash Verge Slint"
+!define RUN_EN "Launch Clash Verge Slint"
+!define RUN_ZH "启动 Clash Verge Slint"
+!define REMOVE_EN "Uninstall Clash Verge Slint"
+!define REMOVE_ZH "卸载 Clash Verge Slint"
 !define OLD_DESKTOP_LINK "$DESKTOP\Verge Slint.lnk"
 
 !define PRODUCT "Clash Verge Slint"
-!define VERSION "0.1.0"
+!define VERSION "0.1.1"
 !define SERVICE "clash_verge_service_slint"
 !define CORE_SHA256 "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27"
 ; Preserve the local preview install path and logon key when upgrading.
@@ -43,40 +46,123 @@ OutFile "${OUTPUT}"
 InstallDir "${APPDIR}"
 BrandingText "Clash Verge Slint  ${VERSION}  |  Windows x64"
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey /LANG=2052 "ProductName" "${PRODUCT}"
-VIAddVersionKey /LANG=2052 "FileDescription" "Clash Verge Slint 安装程序"
-VIAddVersionKey /LANG=2052 "FileVersion" "${VERSION}.0"
-VIAddVersionKey /LANG=2052 "ProductVersion" "${VERSION}"
-VIAddVersionKey /LANG=2052 "LegalCopyright" "GPL-3.0 · Clash Verge Slint / Clash Verge Rev contributors"
+!macro VersionInfo language description
+  VIAddVersionKey /LANG=${language} "ProductName" "${PRODUCT}"
+  VIAddVersionKey /LANG=${language} "FileDescription" "${description}"
+  VIAddVersionKey /LANG=${language} "FileVersion" "${VERSION}.0"
+  VIAddVersionKey /LANG=${language} "ProductVersion" "${VERSION}"
+  VIAddVersionKey /LANG=${language} "LegalCopyright" "GPL-3.0 · Clash Verge Slint / Clash Verge Rev contributors"
+!macroend
+!insertmacro VersionInfo 1033 "Clash Verge Slint Setup"
+!insertmacro VersionInfo 2052 "Clash Verge Slint 安装程序"
+
+; Show both choices even on non-Chinese Windows. On repair, preselect the last
+; choice. Silent setup and uninstall never display a language selection dialog.
+!define MUI_LANGDLL_WINDOWTITLE "Clash Verge Slint"
+!define MUI_LANGDLL_INFO "Select a language  /  请选择语言"
+!define MUI_LANGDLL_ALLLANGUAGES
+!define MUI_LANGDLL_ALWAYSSHOW
+!define MUI_LANGDLL_REGISTRY_ROOT HKCU
+!define MUI_LANGDLL_REGISTRY_KEY "${ARP}"
+!define MUI_LANGDLL_REGISTRY_VALUENAME "InstallerLanguage"
+!insertmacro MUI_RESERVEFILE_LANGDLL
 
 !define MUI_ICON "..\assets\icon.ico"
 !define MUI_UNICON "..\assets\icon.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TITLE "安装 Clash Verge Slint ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "安装位置$\r$\n$INSTDIR$\r$\n$\r$\n注册虚拟网卡服务需要一次管理员授权。请使用当前 Windows 管理员账号批准，服务启动权限将授予该账号。$\r$\n$\r$\n服务仅在开启虚拟网卡时启动。"
+!define MUI_WELCOMEPAGE_TITLE "$(InstallTitle)"
+!define MUI_WELCOMEPAGE_TEXT "$(InstallWelcome)"
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowDesktopOption
 !insertmacro MUI_PAGE_WELCOME
-!define MUI_LICENSEPAGE_BUTTON "安装"
+!define MUI_LICENSEPAGE_BUTTON "$(InstallButton)"
 !insertmacro MUI_PAGE_LICENSE "..\LICENSE"
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\verge-slint.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "启动 Clash Verge Slint"
+!define MUI_FINISHPAGE_RUN_TEXT "$(RunApp)"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
-!define MUI_FINISHPAGE_TEXT "安装完成。虚拟网卡服务已注册，当前保持停止。可以从开始菜单打开 Clash Verge Slint。"
+!define MUI_FINISHPAGE_TEXT "$(InstallDone)"
 !insertmacro MUI_PAGE_FINISH
 
-!define MUI_WELCOMEPAGE_TITLE "卸载 Clash Verge Slint"
-!define MUI_WELCOMEPAGE_TEXT "卸载前，请关闭 Clash Verge Slint 的系统代理和虚拟网卡，然后从托盘退出程序。$\r$\n$\r$\n移除虚拟网卡服务需要一次管理员授权。卸载会保留订阅、设置及个人配置文件。"
+!define MUI_WELCOMEPAGE_TITLE "$(UninstallTitle)"
+!define MUI_WELCOMEPAGE_TEXT "$(UninstallWelcome)"
 !insertmacro MUI_UNPAGE_WELCOME
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
-!define MUI_FINISHPAGE_TEXT "Clash Verge Slint 已卸载。您的设置和订阅仍保存在本地数据目录中。"
+!define MUI_FINISHPAGE_TEXT "$(UninstallDone)"
 !insertmacro MUI_UNPAGE_FINISH
+!insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
+
+; Use one translation pair per string, including errors shared by both programs.
+!macro Text id en zh
+  LangString ${id} ${LANG_ENGLISH} "${en}"
+  LangString ${id} ${LANG_SIMPCHINESE} "${zh}"
+!macroend
+!insertmacro Text InstallTitle "Install Clash Verge Slint ${VERSION}" "安装 Clash Verge Slint ${VERSION}"
+!insertmacro Text InstallWelcome \
+  "Install location$\r$\n$INSTDIR$\r$\n$\r$\nApprove the administrator prompt with your current Windows account. This grants the account permission to start the TUN service.$\r$\n$\r$\nThe service starts only when you enable TUN." \
+  "安装位置$\r$\n$INSTDIR$\r$\n$\r$\n注册虚拟网卡服务需要一次管理员授权。请使用当前 Windows 管理员账号批准，服务启动权限将授予该账号。$\r$\n$\r$\n服务仅在开启虚拟网卡时启动。"
+!insertmacro Text DesktopOption "Create a desktop shortcut" "创建桌面快捷方式"
+!insertmacro Text InstallButton "Install" "安装"
+!insertmacro Text RunApp "${RUN_EN}" "${RUN_ZH}"
+!insertmacro Text InstallDone \
+  "Setup is complete. The TUN service is registered and stopped. You can open Clash Verge Slint from the Start menu." \
+  "安装完成。虚拟网卡服务已注册，当前保持停止。可以从开始菜单打开 Clash Verge Slint。"
+!insertmacro Text UninstallTitle "${REMOVE_EN}" "${REMOVE_ZH}"
+!insertmacro Text UninstallWelcome \
+  "Turn off the system proxy and TUN in Clash Verge Slint, then quit the app from the system tray.$\r$\n$\r$\nRemoving the TUN service requires administrator approval. Your subscriptions, settings and profiles will be kept." \
+  "卸载前，请关闭 Clash Verge Slint 的系统代理和虚拟网卡，然后从托盘退出程序。$\r$\n$\r$\n移除虚拟网卡服务需要一次管理员授权。卸载会保留订阅、设置及个人配置文件。"
+!insertmacro Text UninstallDone \
+  "Clash Verge Slint has been removed. Your settings and subscriptions remain in the local data folder." \
+  "Clash Verge Slint 已卸载。您的设置和订阅仍保存在本地数据目录中。"
+
+!insertmacro Text FileBusy \
+  "Cannot update $R3. Quit Clash Verge Slint from the system tray, then retry. If the issue persists, check file permissions." \
+  "无法更新 $R3。请从托盘退出 Clash Verge Slint 后重试，或检查文件访问权限。"
+!insertmacro Text UnknownToolResult "Could not verify the service tool result." "无法确认服务工具的运行结果。"
+!insertmacro Text ElevationCanceled "Administrator approval was canceled." "已取消管理员授权。"
+!insertmacro Text ToolLaunchFailed "Could not launch the service tool. Windows error $8." "无法启动服务工具，Windows 错误码 $8。"
+!insertmacro Text ToolFailed "The service tool failed with exit code $8." "服务工具运行失败，退出码 $8。"
+!insertmacro Text NoServicePermission "Could not verify that this account can start the TUN service on demand." "无法确认当前帐号有权按需启动虚拟网卡服务。"
+!insertmacro Text ServiceStateUnknown \
+  "Could not verify that the TUN service is stopped and set to manual startup." \
+  "无法确认虚拟网卡服务处于手动启动、已停止状态。"
+!insertmacro Text WrongSystem "Setup requires 64-bit Windows 10 or later." "请在 Windows 10 或更高版本的 64 位系统上安装。"
+!insertmacro Text OccupiedDirectory \
+  "The installation folder already contains other files. Move it to a safe location and try again.$\r$\n$INSTDIR" \
+  "安装位置已存在其他文件。为保护已有文件，请先移动该目录后再试。$\r$\n$INSTDIR"
+!insertmacro Text ShortcutFailed \
+  "Could not create shortcuts or register the uninstaller. Check file permissions and run setup again." \
+  "创建快捷方式或卸载入口失败，请检查文件权限并重新运行安装程序。"
+!insertmacro Text DesktopCreated "Created the desktop shortcut." "已创建桌面快捷方式。"
+!insertmacro Text DesktopKept "Kept the existing desktop shortcut." "已保留桌面上的同名快捷方式。"
+!insertmacro Text DesktopFailed \
+  "Could not create the desktop shortcut (Windows error $1). You can open Clash Verge Slint from the Start menu." \
+  "无法创建桌面快捷方式（Windows 错误码 $1）。可以从开始菜单打开 Clash Verge Slint。"
+!insertmacro Text SaveServiceStateFailed \
+  "Could not save the service installation state. Check permissions and run setup again." \
+  "无法保存服务安装状态，请检查权限后重新运行安装程序。"
+!insertmacro Text InstallingService "Registering the TUN service ${SERVICE} for this account…" "正在为当前帐号注册虚拟网卡服务 ${SERVICE}…"
+!insertmacro Text InstallServiceWarning \
+  "$R0$\r$\nThe TUN service setup is incomplete. You can still use the regular proxy from the Start menu. To repair TUN, run setup again and approve the prompt with your current Windows administrator account." \
+  "$R0$\r$\n虚拟网卡服务安装未完成。普通代理功能仍可从开始菜单使用。请重新运行此安装程序，并使用当前具备管理员权限的 Windows 帐号批准以修复。"
+!insertmacro Text InstallServiceFailed "TUN service setup is incomplete. $R0" "虚拟网卡服务安装未完成。$R0"
+!insertmacro Text ServiceReady "The TUN service is registered and stopped." "虚拟网卡服务已注册，当前已停止。"
+!insertmacro Text UninstallLocationError \
+  "The installation folder differs from the registered location. Uninstall canceled." \
+  "安装位置与注册信息不符，已取消卸载。"
+!insertmacro Text RemovingService "Removing the TUN service ${SERVICE}…" "正在移除虚拟网卡服务 ${SERVICE}…"
+!insertmacro Text RemoveServiceWarning \
+  "$R0$\r$\nUninstall could not finish. The app and uninstaller are still available. Run the uninstaller again and approve the administrator prompt, or reinstall the app to repair it first." \
+  "$R0$\r$\n卸载未完成，已保留程序文件和卸载入口。请重新运行卸载程序并批准管理员授权，或先重新安装以修复。"
+!insertmacro Text RemoveServiceFailed "TUN service removal is incomplete. $R0" "虚拟网卡服务卸载未完成。$R0"
+!insertmacro Text DeleteFailed \
+  "Could not remove the app files. Quit Clash Verge Slint completely and try again." \
+  "无法删除程序文件，请完全退出 Clash Verge Slint 后重试。"
 
 ; The standard MUI welcome text ends at 175u. Keep the selection on Back.
 Function ShowDesktopOption
-  ${NSD_CreateCheckbox} 120u 176u 195u 13u "创建桌面快捷方式"
+  ${NSD_CreateCheckbox} 120u 176u 195u 13u "$(DesktopOption)"
   Pop $DesktopOption
   SetCtlColors $DesktopOption "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
   ${NSD_SetState} $DesktopOption $DesktopSelected
@@ -98,7 +184,8 @@ FunctionEnd
         FileClose $0
         ${ExitDo}
       ${EndIf}
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "无法更新 ${filename}。请从托盘退出 Clash Verge Slint 后重试，或检查文件访问权限。" /SD IDCANCEL IDRETRY +2
+      StrCpy $R3 "${filename}"
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(FileBusy)" /SD IDCANCEL IDRETRY +2
       Abort
     ${Loop}
   ${EndIf}
@@ -109,7 +196,7 @@ FunctionEnd
 ; $0 is an absolute bundled executable path, $1 the fixed argument list.
 ; $R0 is empty only on exit code 0. $R1 is 1 only if launch was refused.
 !macro RunServiceTool
-  StrCpy $R0 "无法确认服务工具的运行结果。"
+  StrCpy $R0 "$(UnknownToolResult)"
   StrCpy $R1 0
   ; Keep each Unicode buffer alive until ShellExecuteExW has returned.
   System::Call '*(&w6 "runas")p.r2'
@@ -130,9 +217,9 @@ FunctionEnd
   ${If} $7 == 0
     StrCpy $R1 1
     ${If} $8 == 1223
-      StrCpy $R0 "已取消管理员授权。"
+      StrCpy $R0 "$(ElevationCanceled)"
     ${Else}
-      StrCpy $R0 "无法启动服务工具，Windows 错误码 $8。"
+      StrCpy $R0 "$(ToolLaunchFailed)"
     ${EndIf}
   ${ElseIf} $9 != 0
     System::Call 'kernel32::WaitForSingleObject(p r9,i -1)i.r7'
@@ -142,7 +229,7 @@ FunctionEnd
         ${If} $8 == 0
           StrCpy $R0 ""
         ${Else}
-          StrCpy $R0 "服务工具运行失败，退出码 $8。"
+          StrCpy $R0 "$(ToolFailed)"
         ${EndIf}
       ${EndIf}
     ${EndIf}
@@ -152,7 +239,7 @@ FunctionEnd
 
 ; Check from the unelevated user context. Do not start or reconfigure anything.
 Function CheckService
-  StrCpy $R0 "无法确认当前帐号有权按需启动虚拟网卡服务。"
+  StrCpy $R0 "$(NoServicePermission)"
   System::Call 'advapi32::OpenSCManagerW(p 0,p 0,i 1)p.r0'
   ${If} $0 == 0
     Return
@@ -163,7 +250,7 @@ Function CheckService
   ${If} $1 == 0
     Return
   ${EndIf}
-  StrCpy $R0 "无法确认虚拟网卡服务处于手动启动、已停止状态。"
+  StrCpy $R0 "$(ServiceStateUnknown)"
   System::Alloc 8192
   Pop $2
   System::Call 'advapi32::QueryServiceConfigW(p r1,p r2,i 8192,*i .r3)i.r4'
@@ -186,9 +273,17 @@ Function .onInit
   StrCpy $DesktopSelected ${BST_CHECKED}
   SetShellVarContext current
   SetRegView 64
+  ; Map every Chinese UI locale to Simplified Chinese, otherwise use English.
+  System::Call 'kernel32::GetUserDefaultUILanguage() i.r0'
+  IntOp $0 $0 & 0x3ff
+  StrCpy $LANGUAGE ${LANG_ENGLISH}
+  ${If} $0 == 4
+    StrCpy $LANGUAGE ${LANG_SIMPCHINESE}
+  ${EndIf}
+  !insertmacro MUI_LANGDLL_DISPLAY
   ${IfNot} ${RunningX64}
   ${OrIfNot} ${AtLeastWin10}
-    MessageBox MB_OK|MB_ICONSTOP "请在 Windows 10 或更高版本的 64 位系统上安装。" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(WrongSystem)" /SD IDOK
     Abort
   ${EndIf}
   ; The reserved application folder is separate from the user's data and
@@ -197,7 +292,7 @@ Function .onInit
   ${If} ${FileExists} "$INSTDIR\*.*"
     ReadRegStr $0 HKCU "${ARP}" "InstallLocation"
     ${If} $0 != "$INSTDIR"
-      MessageBox MB_OK|MB_ICONSTOP "安装位置已存在其他文件。为保护已有文件，请先移动该目录后再试。$\r$\n$INSTDIR" /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "$(OccupiedDirectory)" /SD IDOK
       Abort
     ${EndIf}
   ${EndIf}
@@ -228,8 +323,13 @@ Function ${FN}
         ${AndIf} $4 == 0
         ${AndIf} $5 == ""
         ${AndIf} $6 == 0
-        ${AndIf} $7 == "${DESCRIPTION}"
-          StrCpy $9 1
+          ${If} $7 == "${DESCRIPTION}"
+          !if "${FN}" == "un.RemoveDesktopShortcut"
+            ; Existing desktop links may come from a different installer locale.
+            ${OrIf} $7 == "${RUN_EN}"
+          !endif
+            StrCpy $9 1
+          ${EndIf}
         ${EndIf}
       ${EndIf}
       ${IUnknown::Release} $1 ""
@@ -245,7 +345,9 @@ Function ${FN}
   ${EndIf}
 FunctionEnd
 !macroend
-!insertmacro RemoveOwnedLink un.RemoveDesktopShortcut "${DESKTOP_LINK}" "verge-slint.exe" "${LINK_COMMENT}"
+!insertmacro RemoveOwnedLink un.RemoveDesktopShortcut "${DESKTOP_LINK}" "verge-slint.exe" "${RUN_ZH}"
+!insertmacro RemoveOwnedLink RemoveEnglishUninstall "$SMPROGRAMS\Clash Verge Slint\${REMOVE_EN}.lnk" "Uninstall.exe" ""
+!insertmacro RemoveOwnedLink RemoveChineseUninstall "$SMPROGRAMS\Clash Verge Slint\${REMOVE_ZH}.lnk" "Uninstall.exe" ""
 !insertmacro RemoveOwnedLink RemoveOldDesktop "${OLD_DESKTOP_LINK}" "verge-slint.exe" "启动 Verge Slint"
 !insertmacro RemoveOwnedLink un.RemoveOldDesktop "${OLD_DESKTOP_LINK}" "verge-slint.exe" "启动 Verge Slint"
 !insertmacro RemoveOwnedLink RemoveOldMenu "$SMPROGRAMS\Verge Slint\Verge Slint.lnk" "verge-slint.exe" "启动 Verge Slint"
@@ -282,8 +384,10 @@ Section "Clash Verge Slint" SEC_MAIN
   ClearErrors
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateDirectory "$SMPROGRAMS\Clash Verge Slint"
-  CreateShortcut "${APP_LINK}" "$INSTDIR\verge-slint.exe" "" "$INSTDIR\icon.ico" 0 SW_SHOWNORMAL "" "${LINK_COMMENT}"
-  CreateShortcut "$SMPROGRAMS\Clash Verge Slint\卸载 Clash Verge Slint.lnk" "$INSTDIR\Uninstall.exe"
+  CreateShortcut "${APP_LINK}" "$INSTDIR\verge-slint.exe" "" "$INSTDIR\icon.ico" 0 SW_SHOWNORMAL "" "$(RunApp)"
+  CreateShortcut "$SMPROGRAMS\Clash Verge Slint\$(UninstallTitle).lnk" "$INSTDIR\Uninstall.exe"
+  ; Persist even during silent installs or if the service prompt is declined.
+  WriteRegStr HKCU "${ARP}" "${MUI_LANGDLL_REGISTRY_VALUENAME}" $LANGUAGE
   WriteRegStr HKCU "${ARP}" "DisplayName" "${PRODUCT}"
   WriteRegStr HKCU "${ARP}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
@@ -295,7 +399,7 @@ Section "Clash Verge Slint" SEC_MAIN
   SectionGetSize ${SEC_MAIN} $0
   WriteRegDWORD HKCU "${ARP}" "EstimatedSize" $0
   ${If} ${Errors}
-    Abort "创建快捷方式或卸载入口失败，请检查文件权限并重新运行安装程序。"
+    Abort "$(ShortcutFailed)"
   ${EndIf}
 
   ${If} $DesktopSelected == ${BST_CHECKED}
@@ -304,20 +408,26 @@ Section "Clash Verge Slint" SEC_MAIN
     Pop $1
     ${If} $0 != 0
       WriteRegDWORD HKCU "${ARP}" "ClashDesktopShortcut" 1
-      DetailPrint "已创建桌面快捷方式。"
+      DetailPrint "$(DesktopCreated)"
       ReadRegDWORD $0 HKCU "${ARP}" "DesktopShortcut"
       ${If} $0 == 1
         Call RemoveOldDesktop
       ${EndIf}
     ${ElseIf} $1 == 80
     ${OrIf} $1 == 183
-      DetailPrint "已保留桌面上的同名快捷方式。"
+      DetailPrint "$(DesktopKept)"
     ${Else}
-      MessageBox MB_OK|MB_ICONEXCLAMATION "无法创建桌面快捷方式（Windows 错误码 $1）。可以从开始菜单打开 Clash Verge Slint。" /SD IDOK
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(DesktopFailed)" /SD IDOK
     ${EndIf}
     ClearErrors
   ${EndIf}
 
+  ; On a language change, clean up only an owned link in the other language.
+  ${If} $LANGUAGE == ${LANG_SIMPCHINESE}
+    Call RemoveEnglishUninstall
+  ${Else}
+    Call RemoveChineseUninstall
+  ${EndIf}
   Call RemoveOldMenu
   Call RemoveOldUninstall
   RMDir "$SMPROGRAMS\Verge Slint"
@@ -332,9 +442,9 @@ Section "Clash Verge Slint" SEC_MAIN
   ClearErrors
   WriteRegDWORD HKCU "${ARP}" "ServiceCleanupRequired" 1
   ${If} ${Errors}
-    Abort "无法保存服务安装状态，请检查权限后重新运行安装程序。"
+    Abort "$(SaveServiceStateFailed)"
   ${EndIf}
-  DetailPrint "正在为当前帐号注册虚拟网卡服务 ${SERVICE}…"
+  DetailPrint "$(InstallingService)"
   StrCpy $0 "$PLUGINSDIR\service\clash-verge-service-install.exe"
   StrCpy $1 '--install-service --install-core "$INSTDIR\verge-mihomo.exe" --sha256 ${CORE_SHA256}'
   !insertmacro RunServiceTool
@@ -350,19 +460,20 @@ Section "Clash Verge Slint" SEC_MAIN
   ${EndIf}
   ${If} $R0 != ""
     SetErrorLevel 2
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$R0$\r$\n虚拟网卡服务安装未完成。普通代理功能仍可从开始菜单使用。请重新运行此安装程序，并使用当前具备管理员权限的 Windows 帐号批准以修复。" /SD IDOK
-    Abort "虚拟网卡服务安装未完成。$R0"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(InstallServiceWarning)" /SD IDOK
+    Abort "$(InstallServiceFailed)"
   ${EndIf}
-  DetailPrint "虚拟网卡服务已注册，当前已停止。"
+  DetailPrint "$(ServiceReady)"
 SectionEnd
 
 Function un.onInit
   SetShellVarContext current
   SetRegView 64
+  !insertmacro MUI_UNGETLANGUAGE
   ReadRegStr $0 HKCU "${ARP}" "InstallLocation"
   ${If} $INSTDIR != "${APPDIR}"
   ${OrIf} $0 != "$INSTDIR"
-    MessageBox MB_OK|MB_ICONSTOP "安装位置与注册信息不符，已取消卸载。" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(UninstallLocationError)" /SD IDOK
     Abort
   ${EndIf}
 FunctionEnd
@@ -377,7 +488,7 @@ Section "Uninstall"
   ; startup entry or uninstall registration. Missing marker => try cleanup.
   ReadRegDWORD $R2 HKCU "${ARP}" "ServiceCleanupRequired"
   ${If} $R2 != "0"
-    DetailPrint "正在移除虚拟网卡服务 ${SERVICE}…"
+    DetailPrint "$(RemovingService)"
     InitPluginsDir
     SetOutPath "$PLUGINSDIR\service"
     File "${PAYLOAD}\clash-verge-service-uninstall.exe"
@@ -387,8 +498,8 @@ Section "Uninstall"
     SetOutPath "$TEMP"
     ${If} $R0 != ""
       SetErrorLevel 2
-      MessageBox MB_OK|MB_ICONEXCLAMATION "$R0$\r$\n卸载未完成，已保留程序文件和卸载入口。请重新运行卸载程序并批准管理员授权，或先重新安装以修复。" /SD IDOK
-      Abort "虚拟网卡服务卸载未完成。$R0"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(RemoveServiceWarning)" /SD IDOK
+      Abort "$(RemoveServiceFailed)"
     ${EndIf}
     WriteRegDWORD HKCU "${ARP}" "ServiceCleanupRequired" 0
   ${EndIf}
@@ -419,7 +530,7 @@ Section "Uninstall"
   Delete "$INSTDIR\service\clash-verge-service-install.exe"
   Delete "$INSTDIR\service\clash-verge-service-uninstall.exe"
   ${If} ${Errors}
-    Abort "无法删除程序文件，请完全退出 Clash Verge Slint 后重试。"
+    Abort "$(DeleteFailed)"
   ${EndIf}
   Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\LICENSE"
@@ -435,7 +546,7 @@ Section "Uninstall"
   RMDir "$INSTDIR\examples"
   RMDir "$INSTDIR\preview"
   Delete "${APP_LINK}"
-  Delete "$SMPROGRAMS\Clash Verge Slint\卸载 Clash Verge Slint.lnk"
+  Delete "$SMPROGRAMS\Clash Verge Slint\$(UninstallTitle).lnk"
   RMDir "$SMPROGRAMS\Clash Verge Slint"
   DeleteRegKey HKCU "${ARP}"
   Delete "$INSTDIR\Uninstall.exe"

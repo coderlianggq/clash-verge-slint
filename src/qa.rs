@@ -15,6 +15,48 @@ pub fn record_tun_action(op: &str) {
 fn panel() -> Option<App> {
     UI.with_borrow(|slot| slot.as_ref()?.panel.as_ref().map(|p| p.clone_strong()))
 }
+fn check_language(dir: &std::path::Path, key: &str) {
+    let p = panel().unwrap();
+    let mode = i18n::Language::parse(key).unwrap();
+    let expected = match mode {
+        i18n::Language::English => true,
+        i18n::Language::Chinese => false,
+        i18n::Language::System => !sys_locale::get_locale()
+            .unwrap_or_default()
+            .split(['-', '_', '.', '@'])
+            .next()
+            .unwrap_or("")
+            .eq_ignore_ascii_case("zh"),
+    };
+    assert_eq!(p.get_language(), key);
+    assert_eq!(Settings::read(&dir.join("data")).unwrap().language, mode);
+    assert_eq!(p.global::<Locale>().get_english(), expected);
+    assert_eq!(i18n::english(), expected);
+    assert_eq!(p.get_current_node(), "本地直连 B");
+    assert!(p.get_online());
+    eprintln!("Language {key} persisted, English={expected}");
+}
+
+fn language_step(dir: PathBuf, index: usize) {
+    let (x, key) = [
+        (916., "en"),
+        (833., "zh-CN"),
+        (742., "system"),
+        (916., "en"),
+    ][index];
+    click(x, 582.);
+    Timer::single_shot(Duration::from_millis(660), move || {
+        check_language(&dir, key);
+        snap(&dir, &format!("09-settings-{key}"));
+        if index == 3 {
+            click(90., 337.);
+            step(dir, 10);
+        } else {
+            language_step(dir, index + 1);
+        }
+    });
+}
+
 fn check_theme(dir: &std::path::Path, choice: &str) {
     use slint::winit_030::{WinitWindowAccessor, winit::window::Theme};
     let p = panel().unwrap();
@@ -145,7 +187,9 @@ fn step(dir: PathBuf, i: usize) {
                 }
                 9 => {
                     snap(&dir, "09-settings");
-                    click(90., 337.);
+                    check_language(&dir, "system");
+                    language_step(dir, 0);
+                    return;
                 }
                 10 => {
                     snap(&dir, "10-logs");
@@ -200,11 +244,15 @@ fn step(dir: PathBuf, i: usize) {
                 15 => return,
                 16 => {
                     check_theme(&dir, "dark");
+                    check_language(&dir, "en");
                     snap(&dir, "16-restored");
                     dispatch("open".into(), "8".into(), "".into());
                 }
                 17 => {
                     snap(&dir, "17-services");
+                    let rows = panel().unwrap().get_rows();
+                    assert!(rows.iter().any(|row| row.title == "Bilibili Mainland"));
+                    assert!(rows.iter().all(|row| row.value == "Not tested"));
                     dispatch("open".into(), "9".into(), "".into());
                 }
                 18 => {

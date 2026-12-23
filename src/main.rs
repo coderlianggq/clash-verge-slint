@@ -1,5 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+#[macro_use]
+mod i18n;
 mod autostart;
 mod bridge;
 mod controller;
@@ -108,7 +110,16 @@ fn dispatch(op: SharedString, a: SharedString, b: SharedString) {
             .pick_file()
         {
             if op == "migrate" && path.file_name() != Some(std::ffi::OsStr::new("profiles.yaml")) {
-                with_ui(|ui| ui.note("请选择原版配置目录中的 profiles.yaml".into(), true));
+                with_ui(|ui| {
+                    ui.note(
+                        tr!(
+                            "请选择原版配置目录中的 profiles.yaml",
+                            "Select profiles.yaml in the original profile directory."
+                        )
+                        .into(),
+                        true,
+                    )
+                });
                 return;
             }
             with_ui(|ui| send(&ui.tx, "import", &path.to_string_lossy(), ""));
@@ -144,12 +155,25 @@ fn dispatch(op: SharedString, a: SharedString, b: SharedString) {
                 .spawn()
                 .is_err()
             {
-                ui.note("无法打开配置目录".into(), true);
+                ui.note(
+                    tr!(
+                        "无法打开配置目录",
+                        "Could not open the configuration folder."
+                    )
+                    .into(),
+                    true,
+                );
             }
         }
         "copy" => match copy_text(a.to_string()) {
-            Ok(()) => ui.note("已复制到剪贴板".into(), false),
-            Err(_) => ui.note("无法访问剪贴板".into(), true),
+            Ok(()) => ui.note(
+                tr!("已复制到剪贴板", "Copied to the clipboard.").into(),
+                false,
+            ),
+            Err(_) => ui.note(
+                tr!("无法访问剪贴板", "Could not access the clipboard.").into(),
+                true,
+            ),
         },
         _ => send(&ui.tx, &op, &a, &b),
     });
@@ -159,7 +183,11 @@ impl Desktop {
     fn open(&mut self, page: i32) -> Result<()> {
         if self.panel.is_none() {
             let p = App::new().map_err(|e| anyhow::anyhow!(e.to_string()))?;
-            theme::install(&p, Settings::read(&self.dir)?.theme_mode);
+            let cfg = Settings::read(&self.dir)?;
+            cfg.language.apply();
+            p.global::<Locale>().set_english(i18n::english());
+            p.set_language(cfg.language.key().into());
+            theme::install(&p, cfg.theme_mode);
             p.on_action(dispatch);
             p.set_app_version(env!("CARGO_PKG_VERSION").into());
             p.set_windows_tun(cfg!(windows));
@@ -206,6 +234,11 @@ impl Desktop {
     fn update(&self, s: Snapshot) {
         let (group, node, _) = s.primary;
         if let Some(p) = &self.panel {
+            if i18n::set_english(s.english) {
+                p.set_notice("".into());
+                p.global::<Locale>().set_english(s.english);
+            }
+            p.set_language(s.cfg.language.key().into());
             p.set_service_mode(s.service_mode.into());
             p.set_sort_delay(s.sort_delay);
             p.set_system_on(s.system);
@@ -330,11 +363,15 @@ fn deliver(event: Event) {
     });
 }
 fn run() -> Result<()> {
+    i18n::Language::System.apply();
     let dir = if let Some(d) = std::env::var_os("VERGE_DATA_DIR") {
         std::path::absolute(d)?
     } else {
         dirs::data_local_dir()
-            .context("找不到用户数据目录")?
+            .context(tr!(
+                "找不到用户数据目录",
+                "Could not locate the user data folder."
+            ))?
             .join("io.vergeslint.desktop")
     };
     let is_panel = std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--panel"));
@@ -399,11 +436,18 @@ fn run() -> Result<()> {
             }
             return Ok(());
         }
-        Err(e) => return Err(e).context("无法锁定配置目录"),
+        Err(e) => {
+            return Err(e).context(tr!(
+                "无法锁定配置目录",
+                "Could not lock the configuration folder."
+            ));
+        }
     }
     let cfg = Settings::read(&dir)?;
+    cfg.language.apply();
     let silent = cfg.silent || std::env::args_os().any(|s| s == "--silent");
     let tray = Tray::new().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    tray.global::<Locale>().set_english(i18n::english());
     tray.on_action(|op, a, b| {
         HOST.with_borrow_mut(|slot| {
             if let Some(h) = slot.as_mut() {
@@ -484,6 +528,9 @@ impl Host {
                 return;
             }
             Event::State(s) => {
+                self.tray.global::<Locale>().set_english(s.english);
+                #[cfg(feature = "qa")]
+                assert_eq!(self.tray.global::<Locale>().get_english(), s.english);
                 self.tray.set_online(s.online);
                 self.tray.set_system_on(s.system);
                 self.tray.set_tun(s.tun);

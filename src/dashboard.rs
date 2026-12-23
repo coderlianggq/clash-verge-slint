@@ -40,9 +40,15 @@ fn proxy_resolver(port: u16) -> impl Fn(&str) -> io::Result<Vec<SocketAddr>> {
 }
 
 fn get(port: u16, url: &str) -> Result<ureq::Response> {
-    ensure!(port != 0, "请先启动内核并检查混合端口");
+    ensure!(
+        port != 0,
+        tr!(
+            "请先启动内核并检查混合端口",
+            "Start the core and check the mixed port."
+        )
+    );
     let proxy = ureq::Proxy::new(format!("http://127.0.0.1:{port}"))
-        .map_err(|_| anyhow!("混合端口无效"))?;
+        .map_err(|_| anyhow!(tr!("混合端口无效", "Invalid mixed port.")))?;
     let agent = ureq::AgentBuilder::new()
         .try_proxy_from_env(false)
         .proxy(proxy)
@@ -60,10 +66,19 @@ fn get(port: u16, url: &str) -> Result<ureq::Response> {
         .set("Connection", "close")
         .call()
         .map_err(|e| match e {
-            ureq::Error::Status(429, _) => anyhow!("请求过于频繁，请稍后再试"),
-            ureq::Error::Status(status, _) => anyhow!("服务返回 HTTP {status}"),
+            ureq::Error::Status(429, _) => anyhow!(tr!(
+                "请求过于频繁，请稍后再试",
+                "Too many requests. Try again later."
+            )),
+            ureq::Error::Status(status, _) => anyhow!(trf!(
+                "服务返回 HTTP {status}",
+                "The service returned HTTP {status}."
+            )),
             ureq::Error::Transport(_) => {
-                anyhow!("无法通过 Mihomo 访问，请检查内核、网络及当前节点")
+                anyhow!(tr!(
+                    "无法通过 Mihomo 访问，请检查内核、网络及当前节点",
+                    "Could not connect through Mihomo. Check the core, network and selected node."
+                ))
             }
         })?;
     check_status(response.status())?;
@@ -73,8 +88,14 @@ fn get(port: u16, url: &str) -> Result<ureq::Response> {
 fn check_status(status: u16) -> Result<()> {
     match status {
         200..=299 => Ok(()),
-        300..=399 => bail!("站点要求重定向，请填写最终 HTTPS 地址"),
-        status => bail!("服务返回 HTTP {status}"),
+        300..=399 => bail!(tr!(
+            "站点要求重定向，请填写最终 HTTPS 地址",
+            "This site redirects. Enter its final HTTPS URL."
+        )),
+        status => bail!(trf!(
+            "服务返回 HTTP {status}",
+            "The service returned HTTP {status}."
+        )),
     }
 }
 
@@ -96,18 +117,31 @@ fn parse_ip(reader: impl Read) -> Result<IpInfo> {
     reader
         .take(MAX_BODY + 1)
         .read_to_end(&mut data)
-        .map_err(|_| anyhow!("读取 IP 信息失败"))?;
-    ensure!(data.len() as u64 <= MAX_BODY, "IP 检测响应过大");
-    let raw: Value =
-        serde_json::from_slice(&data).map_err(|_| anyhow!("IP 检测服务返回了无效数据"))?;
+        .map_err(|_| anyhow!(tr!("读取 IP 信息失败", "Could not read IP information.")))?;
+    ensure!(
+        data.len() as u64 <= MAX_BODY,
+        tr!("IP 检测响应过大", "The IP lookup response is too large.")
+    );
+    let raw: Value = serde_json::from_slice(&data).map_err(|_| {
+        anyhow!(tr!(
+            "IP 检测服务返回了无效数据",
+            "The IP lookup returned invalid data."
+        ))
+    })?;
     let addr = raw["ip"]
         .as_str()
         .and_then(|s| s.parse::<IpAddr>().ok())
-        .context("IP 检测服务没有返回有效的 IP 地址")?
+        .context(tr!(
+            "IP 检测服务没有返回有效的 IP 地址",
+            "The IP lookup returned an invalid address."
+        ))?
         .to_canonical();
     ensure!(
         !addr.is_loopback() && !addr.is_unspecified() && !addr.is_multicast(),
-        "IP 检测服务没有返回有效的出口地址"
+        tr!(
+            "IP 检测服务没有返回有效的出口地址",
+            "The service returned an invalid exit address."
+        )
     );
     let mut code = display(&raw["country_code"]).to_ascii_uppercase();
     if code.len() != 2 || !code.bytes().all(|b| b.is_ascii_uppercase()) {
@@ -209,38 +243,52 @@ pub fn normalize_site(input: &str) -> Result<(String, String)> {
     let input = input.trim();
     ensure!(
         !input.is_empty() && input.len() <= 512,
-        "请输入域名或 HTTPS 网址"
+        tr!("请输入域名或 HTTPS 网址", "Enter a domain or an HTTPS URL.")
     );
     ensure!(
         !input.contains(['@', '?', '#', '\\', '%', ';', '='])
             && !input.chars().any(|c| c.is_control() || c.is_whitespace()),
-        "测试地址不能包含账号、查询参数、片段或特殊转义字符"
+        tr!(
+            "测试地址不能包含账号、查询参数、片段或特殊转义字符",
+            "Remove credentials, query parameters, fragments and escapes from the URL."
+        )
     );
     let absolute = if input.contains("://") {
         input.to_owned()
     } else {
         format!("https://{input}")
     };
-    let (_, authority) = absolute.split_once("://").context("网址格式无效")?;
+    let (_, authority) = absolute
+        .split_once("://")
+        .context(tr!("网址格式无效", "Invalid URL."))?;
     ensure!(
         !authority.starts_with('/') && !authority.contains("://"),
-        "网址格式无效"
+        tr!("网址格式无效", "Invalid URL.")
     );
-    let url = Url::parse(&absolute).map_err(|_| anyhow!("网址格式无效"))?;
+    let url = Url::parse(&absolute).map_err(|_| anyhow!(tr!("网址格式无效", "Invalid URL.")))?;
     ensure!(
         url.scheme() == "https" && url.port().is_none(),
-        "仅支持 HTTPS 默认端口"
+        tr!("仅支持 HTTPS 默认端口", "Use the standard HTTPS port.")
     );
     // A normalized address can be saved and reused. Do not silently introduce
     // encoded paths that would fail our own validation on the next invocation.
     ensure!(
         !url.path().contains('%'),
-        "请使用域名或不含转义字符的 HTTPS 路径"
+        tr!(
+            "请使用域名或不含转义字符的 HTTPS 路径",
+            "Enter a domain or an HTTPS path without escape sequences."
+        )
     );
     let Some(Host::Domain(host)) = url.host() else {
-        bail!("请输入公网域名，不能使用 IP 地址");
+        bail!(tr!(
+            "请输入公网域名，不能使用 IP 地址",
+            "Enter a public domain name instead of an IP address."
+        ));
     };
-    ensure!(public_domain(host), "请输入有效的公网域名");
+    ensure!(
+        public_domain(host),
+        tr!("请输入有效的公网域名", "Enter a valid public domain name.")
+    );
     let name = match host.strip_prefix("www.").unwrap_or(host) {
         "apple.com" => "Apple",
         "github.com" => "GitHub",

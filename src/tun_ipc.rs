@@ -16,7 +16,7 @@ pub const MAX_ROUTES: usize = 128;
 pub fn directory(uid: u32, id: &str) -> Result<PathBuf> {
     ensure!(
         uid != 0 && id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()),
-        "无效的 TUN 会话"
+        tr!("无效的 TUN 会话", "Invalid TUN session")
     );
     Ok(PathBuf::from(format!("/tmp/cvs-{uid}-{id}")))
 }
@@ -29,7 +29,10 @@ pub fn peer(socket: &UnixStream) -> Result<u32> {
 
 #[allow(dead_code)]
 pub fn offer(mut socket: &UnixStream, file: &File, name: &str) -> Result<()> {
-    ensure!((1..=15).contains(&name.len()), "无效的设备名");
+    ensure!(
+        (1..=15).contains(&name.len()),
+        tr!("无效的设备名", "Invalid device name")
+    );
     let len = [name.len() as u8];
     let ios = [IoSlice::new(&len)];
     let fds = [file.as_raw_fd()];
@@ -41,7 +44,7 @@ pub fn offer(mut socket: &UnixStream, file: &File, name: &str) -> Result<()> {
             MsgFlags::empty(),
             None
         )? == 1,
-        "无法发送设备"
+        tr!("无法发送设备", "Could not send the TUN device")
     );
     socket.write_all(name.as_bytes())?;
     Ok(())
@@ -68,23 +71,28 @@ pub fn receive(mut socket: &UnixStream) -> Result<(File, String)> {
         }
         ensure!(
             msg.bytes == 1 && files.len() == 1,
-            "系统未能创建虚拟网卡，请检查 TUN 设备与权限"
+            tr!(
+                "系统未能创建虚拟网卡，请检查 TUN 设备与权限",
+                "The system could not create the virtual adapter. Check the TUN device and permissions."
+            )
         );
     }
-    let file = files.pop().context("未收到 TUN 设备")?;
+    let file = files
+        .pop()
+        .context(tr!("未收到 TUN 设备", "No TUN device received"))?;
     nix::fcntl::fcntl(
         &file,
         nix::fcntl::FcntlArg::F_SETFD(nix::fcntl::FdFlag::FD_CLOEXEC),
     )?;
     ensure!(
         (1..=15).contains(&len[0]) && file.as_raw_fd() >= 3,
-        "无效的 TUN 设备"
+        tr!("无效的 TUN 设备", "Invalid TUN device")
     );
     let mut name = vec![0; len[0] as usize];
     socket.read_exact(&mut name)?;
     ensure!(
         name.iter().all(|b| b.is_ascii_alphanumeric()),
-        "无效的设备名"
+        tr!("无效的设备名", "Invalid device name")
     );
     Ok((file, String::from_utf8(name)?))
 }

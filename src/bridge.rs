@@ -12,7 +12,10 @@ use std::{
 const MAX_FRAME: usize = 64 * 1024 * 1024;
 fn write_frame(out: &mut impl Write, value: &impl Serialize) -> Result<()> {
     let bytes = serde_json::to_vec(value)?;
-    anyhow::ensure!(bytes.len() <= MAX_FRAME, "消息过大");
+    anyhow::ensure!(
+        bytes.len() <= MAX_FRAME,
+        tr!("消息过大", "Message too large")
+    );
     out.write_all(&(bytes.len() as u32).to_le_bytes())?;
     out.write_all(&bytes)?;
     out.flush()?;
@@ -22,7 +25,10 @@ fn read_frame<T: DeserializeOwned>(reader: &mut impl Read) -> Result<T> {
     let mut size = [0u8; 4];
     reader.read_exact(&mut size)?;
     let n = u32::from_le_bytes(size) as usize;
-    anyhow::ensure!(n > 0 && n <= MAX_FRAME, "消息长度无效");
+    anyhow::ensure!(
+        n > 0 && n <= MAX_FRAME,
+        tr!("消息长度无效", "Invalid message length")
+    );
     let mut data = vec![0; n];
     reader.read_exact(&mut data)?;
     Ok(serde_json::from_slice(&data)?)

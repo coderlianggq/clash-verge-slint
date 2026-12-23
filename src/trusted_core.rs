@@ -35,7 +35,13 @@ impl Drop for Hash {
 }
 
 fn check_status(status: i32) -> Result<()> {
-    ensure!(status >= 0, "Windows SHA-256 校验失败（0x{status:08X}）");
+    ensure!(
+        status >= 0,
+        trf!(
+            "Windows SHA-256 校验失败（0x{status:08X}）",
+            "Windows SHA-256 verification failed (0x{status:08X})"
+        )
+    );
     Ok(())
 }
 
@@ -61,7 +67,9 @@ fn sha256(reader: &mut impl Read) -> Result<[u8; 32]> {
             Ok(0) => break,
             Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e).context("读取随附内核失败"),
+            Err(e) => {
+                return Err(e).context(tr!("读取随附内核失败", "Could not read the bundled core"));
+            }
         };
         // SAFETY: count never exceeds the 64 KiB buffer and the hash is live.
         check_status(unsafe { BCryptHashData(hash.0, buffer.as_ptr(), count as u32, 0) })?;
@@ -75,17 +83,26 @@ fn sha256(reader: &mut impl Read) -> Result<[u8; 32]> {
 fn check_directory(dir: &Path) -> Result<()> {
     // FILE_FLAG_OPEN_REPARSE_POINT applies to the final component only.
     for path in dir.ancestors() {
-        let meta = fs::symlink_metadata(path).context("无法检查内核所在目录")?;
+        let meta = fs::symlink_metadata(path).context(tr!(
+            "无法检查内核所在目录",
+            "Could not inspect the core folder"
+        ))?;
         ensure!(
             meta.is_dir() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
-            "内核所在路径包含目录链接或重解析点，已取消提权"
+            tr!(
+                "内核所在路径包含目录链接或重解析点，已取消提权",
+                "The core path contains a directory link or reparse point. Elevation was canceled."
+            )
         );
     }
     Ok(())
 }
 
 fn locked_file(path: &Path) -> Result<File> {
-    check_directory(path.parent().context("文件目录无效")?)?;
+    check_directory(
+        path.parent()
+            .context(tr!("文件目录无效", "Invalid file directory"))?,
+    )?;
     let file = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ)
@@ -95,14 +112,20 @@ fn locked_file(path: &Path) -> Result<File> {
     ensure!(
         meta.is_file()
             && meta.file_attributes() & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE) == 0,
-        "拒绝设备文件或重解析点"
+        tr!(
+            "拒绝设备文件或重解析点",
+            "Device files and reparse points are not allowed"
+        )
     );
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the file is open and the output structure is valid for this call.
     ensure!(
         unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } != 0
             && info.nNumberOfLinks == 1,
-        "无法确认文件为唯一副本，已取消提权"
+        tr!(
+            "无法确认文件为唯一副本，已取消提权",
+            "Could not verify that the file has a single link. Elevation was canceled."
+        )
     );
     Ok(file)
 }
@@ -110,19 +133,28 @@ fn locked_file(path: &Path) -> Result<File> {
 /// Retain the returned File across the entire elevation and process-creation
 /// call. Its sharing mode denies writes, deletion and replacement of this file.
 pub fn verified() -> Result<(PathBuf, File)> {
-    let exe = std::env::current_exe().context("无法确定程序位置")?;
-    let dir = exe
-        .parent()
-        .filter(|p| p.is_absolute())
-        .context("无法确定程序目录")?;
+    let exe = std::env::current_exe().context(tr!(
+        "无法确定程序位置",
+        "Could not determine the app location"
+    ))?;
+    let dir = exe.parent().filter(|p| p.is_absolute()).context(tr!(
+        "无法确定程序目录",
+        "Could not determine the app folder"
+    ))?;
     let path = dir.join("verge-mihomo.exe");
     let mut file =
-        locked_file(&path).context("无法锁定随附的 verge-mihomo.exe，请检查安装文件和占用情况")?;
+        locked_file(&path).context(tr!("无法锁定随附的 verge-mihomo.exe，请检查安装文件和占用情况", "Could not lock the bundled verge-mihomo.exe. Check the installation and whether the file is in use."))?;
     ensure!(
         sha256(&mut file)? == EXPECTED_SHA256,
-        "内核与随附版本不匹配，已取消提权。请重新安装完整的 Clash Verge Slint"
+        tr!(
+            "内核与随附版本不匹配，已取消提权。请重新安装完整的 Clash Verge Slint",
+            "The core differs from the bundled version. Elevation was canceled. Reinstall the complete Clash Verge Slint package."
+        )
     );
-    file.rewind().context("无法重置内核文件读取位置")?;
+    file.rewind().context(tr!(
+        "无法重置内核文件读取位置",
+        "Could not rewind the core file"
+    ))?;
     check_directory(dir)?;
     Ok((path, file))
 }
@@ -168,7 +200,10 @@ fn check_options(value: &Value) -> Result<()> {
                                     | "listen-port"
                                     | "listeners"
                             ),
-                        "提权配置包含额外监听、命令或未展开的合并字段"
+                        tr!(
+                            "提权配置包含额外监听、命令或未展开的合并字段",
+                            "The privileged configuration contains extra listeners, commands or unresolved YAML merge keys"
+                        )
                     );
                     if key == "plugin" {
                         ensure!(
@@ -184,7 +219,10 @@ fn check_options(value: &Value) -> Result<()> {
                                         | "kcptun"
                                 )
                             ),
-                            "提权配置只允许内核自带的协议插件"
+                            tr!(
+                                "提权配置只允许内核自带的协议插件",
+                                "Privileged mode only allows protocol plugins built into the core"
+                            )
                         );
                     }
                     if key == "type" || key == "mode" {
@@ -198,7 +236,10 @@ fn check_options(value: &Value) -> Result<()> {
                                 kind.as_str(),
                                 "script" | "exec" | "command" | "shell" | "external"
                             ),
-                            "不支持执行外部程序的配置"
+                            tr!(
+                                "不支持执行外部程序的配置",
+                                "Configurations that run external programs are not supported"
+                            )
                         );
                     }
                 }
@@ -210,25 +251,36 @@ fn check_options(value: &Value) -> Result<()> {
                 check_options(item)?;
             }
         }
-        Value::Tagged(_) => return Err(anyhow!("提权配置不允许自定义 YAML 标签")),
+        Value::Tagged(_) => {
+            return Err(anyhow!(tr!(
+                "提权配置不允许自定义 YAML 标签",
+                "Privileged mode does not allow custom YAML tags"
+            )));
+        }
         _ => {}
     }
     Ok(())
 }
 
 fn check_runtime_fields(config: &Value, dir: &Path) -> Result<()> {
-    let root = config.as_mapping().context("运行配置格式无效")?;
+    let root = config.as_mapping().context(tr!(
+        "运行配置格式无效",
+        "Invalid runtime configuration format"
+    ))?;
     let controller = config["external-controller"]
         .as_str()
         .and_then(|v| v.strip_prefix("127.0.0.1:"))
         .filter(|p| p.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|p| p.parse::<u16>().ok())
         .filter(|port| *port != 0)
-        .context("控制器必须使用有效的本机回环地址和端口")?;
+        .context(tr!(
+            "控制器必须使用有效的本机回环地址和端口",
+            "The controller requires a valid loopback address and port"
+        ))?;
     let mixed = config["mixed-port"]
         .as_u64()
         .and_then(|p| u16::try_from(p).ok())
-        .context("混合端口无效")?;
+        .context(tr!("混合端口无效", "Invalid mixed port"))?;
     ensure!(
         mixed > 0
             && mixed != controller
@@ -238,7 +290,10 @@ fn check_runtime_fields(config: &Value, dir: &Path) -> Result<()> {
             && config["tun"]
                 .get("file-descriptor")
                 .is_none_or(|fd| fd.as_u64() == Some(0)),
-        "提权配置必须仅在本机监听，并由程序单独开启 TUN"
+        tr!(
+            "提权配置必须仅在本机监听，并由程序单独开启 TUN",
+            "Privileged mode requires local-only listeners. The app must enable TUN separately."
+        )
     );
     // Engine::start generates the random value. Never echo it or a YAML error
     // containing credentials or subscription URLs to the user or the log.
@@ -246,10 +301,13 @@ fn check_runtime_fields(config: &Value, dir: &Path) -> Result<()> {
         config["secret"]
             .as_str()
             .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())),
-        "控制器密钥格式不正确"
+        tr!("控制器密钥格式不正确", "Invalid controller secret format")
     );
     for key in root.keys() {
-        let raw = key.as_str().context("运行配置包含无效的顶层字段")?;
+        let raw = key.as_str().context(tr!(
+            "运行配置包含无效的顶层字段",
+            "Invalid top-level field in the runtime configuration"
+        ))?;
         let name = raw.trim().to_ascii_lowercase().replace('_', "-");
         let allowed = match name.as_str() {
             "external-controller"
@@ -267,7 +325,13 @@ fn check_runtime_fields(config: &Value, dir: &Path) -> Result<()> {
             | "ebpf" | "routing-mark" => false,
             _ => !name.starts_with("external-"),
         };
-        ensure!(allowed, "提权配置包含额外的控制、认证或监听字段");
+        ensure!(
+            allowed,
+            tr!(
+                "提权配置包含额外的控制、认证或监听字段",
+                "The privileged configuration contains extra controller, authentication or listener fields"
+            )
+        );
     }
     check_options(config)?;
     // profiles::prepare removes custom write paths from downloaded providers.
@@ -277,18 +341,32 @@ fn check_runtime_fields(config: &Value, dir: &Path) -> Result<()> {
         };
         for entry in providers.values() {
             if entry["type"].as_str() != Some("file") {
-                ensure!(entry.get("path").is_none(), "远程资源不能指定缓存文件路径");
+                ensure!(
+                    entry.get("path").is_none(),
+                    tr!(
+                        "远程资源不能指定缓存文件路径",
+                        "Remote resources cannot specify a cache file path"
+                    )
+                );
                 continue;
             }
-            let relative = entry["path"].as_str().context("本地资源路径无效")?;
+            let relative = entry["path"]
+                .as_str()
+                .context(tr!("本地资源路径无效", "Invalid local resource path"))?;
             ensure!(
                 !relative.contains(':')
                     && Path::new(relative)
                         .components()
                         .all(|c| matches!(c, Component::Normal(_) | Component::CurDir)),
-                "本地资源必须位于应用数据目录"
+                tr!(
+                    "本地资源必须位于应用数据目录",
+                    "Local resources must be inside the app data folder"
+                )
             );
-            locked_file(&dir.join(relative)).context("无法验证本地资源文件")?;
+            locked_file(&dir.join(relative)).context(tr!(
+                "无法验证本地资源文件",
+                "Could not verify the local resource file"
+            ))?;
         }
     }
     Ok(())
@@ -300,18 +378,34 @@ pub fn checked_runtime(path: &Path) -> Result<File> {
         path.is_absolute()
             && path.file_name().is_some_and(|n| n == "runtime.yaml")
             && !path.components().any(|c| matches!(c, Component::ParentDir)),
-        "无效的运行配置路径"
+        tr!("无效的运行配置路径", "Invalid runtime configuration path")
     );
-    let mut file = locked_file(path).context("运行配置无法锁定，请重新启动内核")?;
+    let mut file = locked_file(path).context(tr!(
+        "运行配置无法锁定，请重新启动内核",
+        "Could not lock the runtime configuration. Restart the core."
+    ))?;
     // Imported documents are capped at 4 MiB, but serialization can expand
     // inline lists and resolved YAML anchors.
     const LIMIT: u64 = 16 * 1024 * 1024;
     let mut contents = Vec::new();
     file.by_ref().take(LIMIT + 1).read_to_end(&mut contents)?;
-    ensure!(contents.len() as u64 <= LIMIT, "提权运行配置超过 16 MiB");
-    let config: Value = serde_yaml::from_slice(&contents)
-        .map_err(|_| anyhow!("运行配置 YAML 无效或存在重复字段"))?;
-    let dir = path.parent().context("无法确定运行配置目录")?;
+    ensure!(
+        contents.len() as u64 <= LIMIT,
+        tr!(
+            "提权运行配置超过 16 MiB",
+            "The privileged runtime configuration exceeds 16 MiB"
+        )
+    );
+    let config: Value = serde_yaml::from_slice(&contents).map_err(|_| {
+        anyhow!(tr!(
+            "运行配置 YAML 无效或存在重复字段",
+            "The runtime YAML is invalid or contains duplicate keys"
+        ))
+    })?;
+    let dir = path.parent().context(tr!(
+        "无法确定运行配置目录",
+        "Could not determine the runtime configuration folder"
+    ))?;
     check_runtime_fields(&config, dir)?;
     check_directory(dir)?;
     file.rewind()?;

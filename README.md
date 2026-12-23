@@ -25,9 +25,9 @@ Clash Verge Slint is an independent community project based on [Clash Verge Rev]
 
 | Dashboard · Dark | Dashboard · Light |
 | :---: | :---: |
-| [![Dashboard in dark mode](./preview/13-dark.png)](./preview/13-dark.png) | [![Dashboard in light mode](./preview/13-light.png)](./preview/13-light.png) |
+| [![Dashboard in dark mode](./preview/en/13-dark.png)](./preview/en/13-dark.png) | [![Dashboard in light mode](./preview/en/13-light.png)](./preview/en/13-light.png) |
 | **Proxy groups and nodes** | **Service availability** |
-| [![Proxy selection and latency](./preview/06-nodes.png)](./preview/06-nodes.png) | [![Service availability checks](./preview/17-services.png)](./preview/17-services.png) |
+| [![Proxy selection and latency](./preview/en/06-nodes.png)](./preview/en/06-nodes.png) | [![Service availability checks](./preview/en/17-services.png)](./preview/en/17-services.png) |
 
 The screenshots use the [local example profile](./examples/local.yaml), which contains only direct and reject rules. Bring your own profile to connect to a proxy server.
 
@@ -37,20 +37,24 @@ Choose an installer from [GitHub Releases](https://github.com/coderlianggq/clash
 
 | Platform | Filename ends in | Install |
 | --- | --- | --- |
-| Windows 10 or later · x64 | `Windows-x64-Setup.exe` | Run the installer. A desktop shortcut is selected by default. Approve the administrator prompt to install the on-demand TUN service. |
+| Windows 10 or later · x64 | `Windows-x64-Setup.exe` | Choose English or Simplified Chinese in the installer. A desktop shortcut is selected by default. Approve the administrator prompt to install the on-demand TUN service. |
 | macOS · Apple Silicon | `macOS-arm64.dmg` | Open the disk image and drag Clash Verge Slint into Applications. Launch it from there. |
-| Linux · Ubuntu / Debian x86_64 | `linux-amd64.deb` | In the download directory, run `sudo apt install ./Clash-Verge-Slint-0.1.0-linux-amd64.deb`. |
+| Linux · Ubuntu / Debian x86_64 | `linux-amd64.deb` | In the download directory, run `sudo apt install ./Clash-Verge-Slint-0.1.1-linux-amd64.deb`. |
 
 If another client manages your system proxy or TUN device, turn those features off and exit that client before switching.
 
+## Language
+
+The app follows your system language by default. It uses Simplified Chinese for Chinese locales and English for all others. In [**Settings → App settings → Language**](./preview/en/09-language.png), choose **System**, **简体中文** or **English**. The window and tray menu switch immediately, and the choice persists across restarts. Profile and node names keep their original spelling.
+
 ## Quick start
 
-1. Open **Subscriptions** (订阅). Paste a subscription URL or import a local YAML profile. To migrate from Clash Verge Rev, choose **Import existing profiles** (迁移原版配置) and select its `profiles.yaml`.
-2. Start the core, open **Proxies** (代理), expand a group and choose a node. You can test a single node or sort a group by latency.
-3. Enable **System proxy** (系统代理) for compatible applications. To route just one application, point its HTTP or SOCKS proxy at `127.0.0.1:17897`. Linux system proxy integration uses GNOME settings.
-4. For TUN routing, enable **Virtual network adapter** (虚拟网卡模式). Windows starts the installed service on demand. macOS and Linux request system authorization for a temporary network helper. Turning TUN off restores the ordinary core. Existing connections may briefly reconnect.
+1. Open **Profiles**. Paste a subscription URL or import a local YAML profile. To migrate from Clash Verge Rev, choose **Import from Rev** and select its `profiles.yaml`.
+2. Start the core, open **Proxies**, expand a group and choose a node. You can test a single node or sort a group by latency.
+3. Enable **System proxy** for compatible applications. To route just one application, point its HTTP or SOCKS proxy at `127.0.0.1:17897`. Linux system proxy integration uses GNOME settings.
+4. For TUN routing, enable **TUN mode**. Windows starts the installed service on demand. macOS and Linux request system authorization for a temporary network helper. Turning TUN off restores the ordinary core. Existing connections may briefly reconnect.
 
-Reopen the window from the tray or launch the application again. To stop the core and close the tray, choose **Quit** (退出程序) in Settings. A Linux desktop needs StatusNotifier support to show the tray icon and a polkit agent to display the TUN prompt.
+Reopen the window from the tray or launch the application again. To stop the core and close the tray, choose **Quit** in Settings. A Linux desktop needs StatusNotifier support to show the tray icon and a polkit agent to display the TUN prompt.
 
 ## Features
 

@@ -5269,7 +5269,7 @@ dependencies = [
 
 [[package]]
 name = "verge-slint"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -5293,6 +5293,7 @@ dependencies = [
  "signal-hook",
  "slint",
  "slint-build",
+ "sys-locale",
  "tokio",
  "ureq",
  "url",

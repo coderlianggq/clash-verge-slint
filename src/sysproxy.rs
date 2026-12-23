@@ -10,7 +10,12 @@ use std::{
 };
 
 const BACKUP: &str = "system-proxy-backup.json";
-const CHANGED: &str = "系统代理已被外部修改。已保留备份，未覆盖当前设置";
+fn proxy_changed() -> &'static str {
+    tr!(
+        "系统代理已被外部修改。已保留备份，未覆盖当前设置",
+        "Another app changed the system proxy. Your current settings and backup have been preserved."
+    )
+}
 
 pub fn status(dir: &Path) -> Result<bool> {
     is_active::<platform::Settings>(dir)
@@ -19,22 +24,31 @@ pub fn status(dir: &Path) -> Result<bool> {
 /// A failed restore may be caused by an external edit. A mismatch alone does
 /// not prove that stopping the core is safe (e.g. only HTTPS was changed).
 pub fn still_points_here(dir: &Path) -> Result<bool> {
-    let saved = load::<platform::Settings>(dir)?.context("缺少系统代理备份，无法确认原代理端口")?;
+    let saved = load::<platform::Settings>(dir)?.context(tr!(
+        "缺少系统代理备份，无法确认原代理端口",
+        "The system proxy backup is missing. The original proxy port cannot be verified."
+    ))?;
     saved.original.references(saved.port)
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
 fn local_host(value: &str) -> Result<bool> {
     let host = value.trim();
-    ensure!(!host.is_empty(), "代理主机名为空");
+    ensure!(
+        !host.is_empty(),
+        tr!("代理主机名为空", "The proxy host is empty")
+    );
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
         return Ok(ip.is_loopback() || ip.is_unspecified());
     }
-    Ok(match url::Host::parse(host).context("无法识别代理主机")? {
-        url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_unspecified(),
-        url::Host::Ipv6(ip) => ip.is_loopback() || ip.is_unspecified(),
-        url::Host::Domain(name) => name.trim_end_matches('.').eq_ignore_ascii_case("localhost"),
-    })
+    Ok(
+        match url::Host::parse(host).context(tr!("无法识别代理主机", "Unrecognized proxy host"))?
+        {
+            url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_unspecified(),
+            url::Host::Ipv6(ip) => ip.is_loopback() || ip.is_unspecified(),
+            url::Host::Domain(name) => name.trim_end_matches('.').eq_ignore_ascii_case("localhost"),
+        },
+    )
 }
 
 #[cfg(any(windows, test))]
@@ -44,22 +58,35 @@ fn wininet_targets(server: &str, port: u16) -> Result<bool> {
         let endpoint = spec.split_once('=').map_or(spec, |(_, addr)| addr.trim());
         ensure!(
             !endpoint.chars().any(char::is_whitespace),
-            "无法确定 Windows 代理目标"
+            tr!(
+                "无法确定 Windows 代理目标",
+                "Could not determine the Windows proxy destination"
+            )
         );
         let endpoint = endpoint
             .split_once("://")
             .map_or(endpoint, |(_, addr)| addr);
-        let (host, raw) = endpoint
-            .rsplit_once(':')
-            .context("无法确定 Windows 代理端口")?;
-        let number: u16 = raw.parse().context("无法确定 Windows 代理端口")?;
-        ensure!(number != 0, "无效的 Windows 代理端口");
+        let (host, raw) = endpoint.rsplit_once(':').context(tr!(
+            "无法确定 Windows 代理端口",
+            "Could not determine the Windows proxy port"
+        ))?;
+        let number: u16 = raw.parse().context(tr!(
+            "无法确定 Windows 代理端口",
+            "Could not determine the Windows proxy port"
+        ))?;
+        ensure!(
+            number != 0,
+            tr!("无效的 Windows 代理端口", "Invalid Windows proxy port")
+        );
         if local_host(host)? && number == port {
             return Ok(true);
         }
         parsed = true;
     }
-    ensure!(parsed, "Windows 代理地址为空");
+    ensure!(
+        parsed,
+        tr!("Windows 代理地址为空", "The Windows proxy address is empty")
+    );
     Ok(false)
 }
 
@@ -95,12 +122,23 @@ fn load<P: Proxy>(dir: &Path) -> Result<Option<Backup<P>>> {
     let file = match File::open(dir.join(BACKUP)) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e).context("无法读取系统代理备份"),
+        Err(e) => {
+            return Err(e).context(tr!(
+                "无法读取系统代理备份",
+                "Could not read the system proxy backup"
+            ));
+        }
     };
-    let saved: Backup<P> = serde_json::from_reader(file).context("系统代理备份损坏，未修改设置")?;
+    let saved: Backup<P> = serde_json::from_reader(file).context(tr!(
+        "系统代理备份损坏，未修改设置",
+        "The system proxy backup is corrupted. Settings are unchanged."
+    ))?;
     ensure!(
         saved.version == 1 && saved.port != 0,
-        "系统代理备份格式不受支持"
+        tr!(
+            "系统代理备份格式不受支持",
+            "Unsupported system proxy backup format"
+        )
     );
     Ok(Some(saved))
 }
@@ -112,7 +150,10 @@ fn lock(dir: &Path) -> Result<File> {
         .truncate(false)
         .write(true)
         .open(dir.join("system-proxy.lock"))?;
-    file.try_lock().context("另一项系统代理操作正在进行")?;
+    file.try_lock().context(tr!(
+        "另一项系统代理操作正在进行",
+        "Another system proxy operation is in progress"
+    ))?;
     Ok(file)
 }
 
@@ -149,19 +190,31 @@ fn is_active<P: Proxy>(dir: &Path) -> Result<bool> {
 }
 
 fn turn_on<P: Proxy>(dir: &Path, port: u16) -> Result<()> {
-    ensure!(port != 0, "代理端口不能为 0");
+    ensure!(
+        port != 0,
+        tr!("代理端口不能为 0", "The proxy port cannot be 0")
+    );
     let _lock = lock(dir)?;
     if let Some(saved) = load::<P>(dir)? {
         let current = P::read(Some(&saved.original))?;
         if current == saved.original.local(saved.port) {
-            ensure!(saved.port == port, "请先关闭系统代理再切换端口");
+            ensure!(
+                saved.port == port,
+                tr!(
+                    "请先关闭系统代理再切换端口",
+                    "Turn off the system proxy before changing ports"
+                )
+            );
             ensure!(
                 current == P::read(None)?,
-                "当前网络已切换，请先恢复原网络的代理设置"
+                tr!(
+                    "当前网络已切换，请先恢复原网络的代理设置",
+                    "The network has changed. Restore the proxy settings for the original network first."
+                )
             );
             return Ok(());
         }
-        ensure!(current == saved.original, "{CHANGED}");
+        ensure!(current == saved.original, proxy_changed());
         // An interrupted operation already left the network in its initial state.
         fs::remove_file(dir.join(BACKUP))?;
     }
@@ -169,23 +222,41 @@ fn turn_on<P: Proxy>(dir: &Path, port: u16) -> Result<()> {
     let local = original.local(port);
     ensure!(
         original != local,
-        "该端口已经由其他程序设为系统代理，未接管"
+        tr!(
+            "该端口已经由其他程序设为系统代理，未接管",
+            "Another app already uses this port for the system proxy. Settings are unchanged."
+        )
     );
     let saved = Backup {
         version: 1,
         original,
         port,
     };
-    save(dir, &saved).context("保存代理备份失败，未修改设置")?;
+    save(dir, &saved).context(tr!(
+        "保存代理备份失败，未修改设置",
+        "Could not save the proxy backup. Settings are unchanged."
+    ))?;
     let result = saved.original.replace(&local).and_then(|_| {
-        ensure!(P::read(None)? == local, "系统代理写入后校验失败");
+        ensure!(
+            P::read(None)? == local,
+            tr!(
+                "系统代理写入后校验失败",
+                "Could not verify the new system proxy settings"
+            )
+        );
         Ok(())
     });
     if let Err(err) = result {
         if let Err(restore) = restore(dir, &saved) {
-            bail!("无法设置代理 ({err:#})，恢复失败 ({restore:#})，请检查 {BACKUP}");
+            bail!(trf!(
+                "无法设置代理 ({err:#})，恢复失败 ({restore:#})，请检查 {BACKUP}",
+                "Could not set the proxy ({err:#}) or restore the previous settings ({restore:#}). Check {BACKUP}."
+            ));
         }
-        return Err(err).context("无法设置系统代理，已保留原设置");
+        return Err(err).context(tr!(
+            "无法设置系统代理，已保留原设置",
+            "Could not set the system proxy. The original settings are unchanged."
+        ));
     }
     Ok(())
 }
@@ -193,14 +264,20 @@ fn turn_on<P: Proxy>(dir: &Path, port: u16) -> Result<()> {
 fn restore<P: Proxy>(dir: &Path, saved: &Backup<P>) -> Result<()> {
     let current = P::read(Some(&saved.original))?;
     if current != saved.original {
-        ensure!(current == saved.original.local(saved.port), "{CHANGED}");
+        ensure!(current == saved.original.local(saved.port), proxy_changed());
         current.replace(&saved.original)?;
         ensure!(
             P::read(Some(&saved.original))? == saved.original,
-            "代理恢复校验失败，已保留备份"
+            tr!(
+                "代理恢复校验失败，已保留备份",
+                "Could not verify the restored proxy settings. The backup has been retained."
+            )
         );
     }
-    fs::remove_file(dir.join(BACKUP)).context("设置已恢复，清理备份失败")
+    fs::remove_file(dir.join(BACKUP)).context(tr!(
+        "设置已恢复，清理备份失败",
+        "The settings were restored, but the backup could not be removed"
+    ))
 }
 
 fn turn_off<P: Proxy>(dir: &Path) -> Result<()> {
@@ -236,7 +313,10 @@ mod platform {
             }
             ensure!(
                 current.flags != 0 && current.flags & !(PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY) == 0,
-                "存在自动配置或未知代理模式，无法确定代理目标"
+                tr!(
+                    "存在自动配置或未知代理模式，无法确定代理目标",
+                    "Automatic configuration or an unknown proxy mode prevents detection of the proxy destination"
+                )
             );
             Ok(false)
         }
@@ -273,7 +353,10 @@ mod platform {
                     &mut len,
                 ) == 0
                 {
-                    return Err(io::Error::last_os_error()).context("无法读取 Windows 代理设置");
+                    return Err(io::Error::last_os_error()).context(tr!(
+                        "无法读取 Windows 代理设置",
+                        "Could not read the Windows proxy settings"
+                    ));
                 }
                 let p = values[1].Value.pszValue;
                 let server = if p.is_null() {
@@ -285,7 +368,10 @@ mod platform {
                     }
                     let value = String::from_utf16(slice::from_raw_parts(p, n));
                     GlobalFree(p.cast());
-                    value.context("现有代理地址不是有效的 UTF-16")?
+                    value.context(tr!(
+                        "现有代理地址不是有效的 UTF-16",
+                        "The existing proxy address is not valid UTF-16"
+                    ))?
                 };
                 Ok(Self {
                     flags: values[0].Value.dwValue,
@@ -302,13 +388,16 @@ mod platform {
         }
 
         fn replace(&self, next: &Self) -> Result<()> {
-            ensure!(!next.server.contains('\0'), "代理地址无效");
+            ensure!(
+                !next.server.contains('\0'),
+                tr!("代理地址无效", "Invalid proxy address")
+            );
             let mut server: Vec<u16> = next.server.encode_utf16().chain([0]).collect();
             let mut options = options(INTERNET_PER_CONN_FLAGS);
             options[0].Value.dwValue = next.flags;
             options[1].Value.pszValue = server.as_mut_ptr();
             let value = list(&mut options);
-            ensure!(*self == Self::read(None)?, "{CHANGED}");
+            ensure!(*self == Self::read(None)?, proxy_changed());
             // SAFETY: the list, option array and UTF-16 buffer outlive the call.
             unsafe {
                 if InternetSetOptionW(
@@ -318,12 +407,17 @@ mod platform {
                     value.dwSize,
                 ) == 0
                 {
-                    return Err(io::Error::last_os_error()).context("Windows 拒绝修改系统代理");
+                    return Err(io::Error::last_os_error()).context(tr!(
+                        "Windows 拒绝修改系统代理",
+                        "Windows denied the system proxy change"
+                    ));
                 }
                 for flag in [INTERNET_OPTION_SETTINGS_CHANGED, INTERNET_OPTION_REFRESH] {
                     if InternetSetOptionW(ptr::null(), flag, ptr::null(), 0) == 0 {
-                        return Err(io::Error::last_os_error())
-                            .context("刷新 Windows 代理设置失败");
+                        return Err(io::Error::last_os_error()).context(tr!(
+                            "刷新 Windows 代理设置失败",
+                            "Could not refresh the Windows proxy settings"
+                        ));
                     }
                 }
             }
@@ -397,7 +491,12 @@ mod platform {
 
     // Every object handed to this helper comes from a Create/Copy API.
     unsafe fn owned(raw: Ref, what: &str) -> Result<CFType> {
-        ensure!(!raw.is_null(), "{what}失败 (SC {})", unsafe { SCError() });
+        ensure!(
+            !raw.is_null(),
+            trf!("{what}失败 (SC {})", "Could not {what} (SC {})", unsafe {
+                SCError()
+            })
+        );
         Ok(unsafe { CFType::wrap_under_create_rule(raw) })
     }
 
@@ -417,7 +516,10 @@ mod platform {
                 return Ok(id.to_string());
             }
         }
-        bail!("当前没有可用的主网络服务")
+        bail!(tr!(
+            "当前没有可用的主网络服务",
+            "No primary network service is available"
+        ))
     }
 
     // Exclude PAC URLs, credentials, exceptions and all unrelated system settings
@@ -462,7 +564,10 @@ mod platform {
                 } else if let Some(n) = value.downcast::<CFNumber>().and_then(|n| n.to_i32()) {
                     Scalar::Number(n)
                 } else {
-                    bail!("无法安全备份代理设置 {key}");
+                    bail!(trf!(
+                        "无法安全备份代理设置 {key}",
+                        "Could not safely back up the {key} proxy setting"
+                    ));
                 };
                 fields.insert(key.to_owned(), field);
             }
@@ -477,16 +582,28 @@ mod platform {
                 match self.fields.get(&format!("{prefix}Enable")) {
                     None | Some(Scalar::Number(0)) => continue,
                     Some(Scalar::Number(1)) => (),
-                    _ => bail!("无法确定 {prefix} 代理开关状态"),
+                    _ => bail!(trf!(
+                        "无法确定 {prefix} 代理开关状态",
+                        "Could not determine whether the {prefix} proxy is enabled"
+                    )),
                 }
                 let Some(Scalar::Number(n)) = self.fields.get(&format!("{prefix}Port")) else {
-                    bail!("无法确定 {prefix} 代理端口");
+                    bail!(trf!(
+                        "无法确定 {prefix} 代理端口",
+                        "Could not determine the {prefix} proxy port"
+                    ));
                 };
-                ensure!((1..=65535).contains(n), "无效的 {prefix} 代理端口");
+                ensure!(
+                    (1..=65535).contains(n),
+                    trf!("无效的 {prefix} 代理端口", "Invalid {prefix} proxy port")
+                );
                 if *n == i32::from(port) {
                     let Some(Scalar::Text(host)) = self.fields.get(&format!("{prefix}Proxy"))
                     else {
-                        bail!("无法确定 {prefix} 代理地址");
+                        bail!(trf!(
+                            "无法确定 {prefix} 代理地址",
+                            "Could not determine the {prefix} proxy address"
+                        ));
                     };
                     if local_host(host)? {
                         return Ok(true);
@@ -496,7 +613,10 @@ mod platform {
             for key in ["ProxyAutoConfigEnable", "ProxyAutoDiscoveryEnable"] {
                 ensure!(
                     matches!(self.fields.get(key), None | Some(Scalar::Number(0))),
-                    "已启用自动代理，无法确认代理目标"
+                    tr!(
+                        "已启用自动代理，无法确认代理目标",
+                        "Automatic proxy configuration is enabled. The proxy destination cannot be verified."
+                    )
                 );
             }
             Ok(false)
@@ -506,13 +626,25 @@ mod platform {
             // Inspect the saved service even if Wi-Fi was disconnected since
             // activation. A failed ApplyChanges can also leave live settings
             // different from the persisted preferences.
-            ensure!(!self.service.is_empty(), "系统代理备份缺少网络服务标识");
+            ensure!(
+                !self.service.is_empty(),
+                tr!(
+                    "系统代理备份缺少网络服务标识",
+                    "The system proxy backup is missing the network service ID"
+                )
+            );
             let current = Self::access(&self.service, None, true)?;
             if current.references_port(port)? {
                 return Ok(true);
             }
             let raw = unsafe { SCDynamicStoreCopyProxies(ptr::null()) };
-            ensure!(!raw.is_null(), "无法读取当前生效的系统代理");
+            ensure!(
+                !raw.is_null(),
+                tr!(
+                    "无法读取当前生效的系统代理",
+                    "Could not read the active system proxy settings"
+                )
+            );
             let dict = unsafe { Dict::wrap_under_create_rule(raw.cast()) };
             Self::inspection(&self.service, &dict)?.references_port(port)
         }
@@ -535,18 +667,27 @@ mod platform {
             unsafe {
                 let prefs = if change.is_some() {
                     let result = AuthorizationCreate(null, null, 0, &mut auth.0);
-                    ensure!(result == 0, "无法获取 macOS 网络设置授权 ({result})");
+                    ensure!(
+                        result == 0,
+                        trf!(
+                            "无法获取 macOS 网络设置授权 ({result})",
+                            "Could not obtain authorization to change macOS network settings ({result})"
+                        )
+                    );
                     SCPreferencesCreateWithAuthorization(null, name.as_CFTypeRef(), null, auth.0)
                 } else {
                     SCPreferencesCreate(null, name.as_CFTypeRef(), null)
                 };
-                let prefs = owned(prefs, "读取网络偏好设置")?;
+                let prefs = owned(prefs, tr!("读取网络偏好设置", "read network preferences"))?;
                 let p = prefs.as_CFTypeRef();
                 let _lock = if change.is_some() {
                     ensure!(
                         SCPreferencesLock(p, 0) != 0,
-                        "网络设置正在使用或未获授权 (SC {})",
-                        SCError()
+                        trf!(
+                            "网络设置正在使用或未获授权 (SC {})",
+                            "Network settings are in use or access was denied (SC {})",
+                            SCError()
+                        )
                     );
                     Some(Lock(&prefs))
                 } else {
@@ -554,29 +695,41 @@ mod platform {
                 };
                 let svc = owned(
                     SCNetworkServiceCopy(p, CFString::new(service).as_CFTypeRef()),
-                    "查找原网络服务",
+                    tr!("查找原网络服务", "find the original network service"),
                 )?;
                 let proto = owned(
                     SCNetworkServiceCopyProtocol(
                         svc.as_CFTypeRef(),
                         CFString::new("Proxies").as_CFTypeRef(),
                     ),
-                    "读取网络代理协议",
+                    tr!("读取网络代理协议", "read the network proxy protocol"),
                 )?;
                 let protocol = proto.as_CFTypeRef();
                 ensure!(
                     SCNetworkProtocolGetEnabled(protocol) != 0,
-                    "主网络服务的代理协议已停用"
+                    tr!(
+                        "主网络服务的代理协议已停用",
+                        "The proxy protocol is disabled on the primary network service"
+                    )
                 );
                 let config = SCNetworkProtocolGetConfiguration(protocol);
-                ensure!(!config.is_null(), "未找到可安全备份的代理配置");
+                ensure!(
+                    !config.is_null(),
+                    tr!(
+                        "未找到可安全备份的代理配置",
+                        "No proxy settings could be safely backed up"
+                    )
+                );
                 let dict = Dict::wrap_under_get_rule(config.cast());
                 if inspect {
                     return Self::inspection(service, &dict);
                 }
                 let current = Self::snapshot(service, &dict)?;
                 if let Some((expected, next)) = change {
-                    ensure!(current == *expected && service == next.service, "{CHANGED}");
+                    ensure!(
+                        current == *expected && service == next.service,
+                        proxy_changed()
+                    );
                     let mut updated = CFMutableDictionary::from(&dict);
                     for key in KEYS {
                         let id = CFString::new(key);
@@ -592,18 +745,27 @@ mod platform {
                     }
                     ensure!(
                         SCNetworkProtocolSetConfiguration(protocol, updated.as_CFTypeRef()) != 0,
-                        "macOS 拒绝修改代理设置 (SC {})",
-                        SCError()
+                        trf!(
+                            "macOS 拒绝修改代理设置 (SC {})",
+                            "macOS denied the proxy settings change (SC {})",
+                            SCError()
+                        )
                     );
                     ensure!(
                         SCPreferencesCommitChanges(p) != 0,
-                        "提交代理设置失败 (SC {})",
-                        SCError()
+                        trf!(
+                            "提交代理设置失败 (SC {})",
+                            "Could not save the proxy settings (SC {})",
+                            SCError()
+                        )
                     );
                     ensure!(
                         SCPreferencesApplyChanges(p) != 0,
-                        "应用代理设置失败 (SC {})",
-                        SCError()
+                        trf!(
+                            "应用代理设置失败 (SC {})",
+                            "Could not apply the proxy settings (SC {})",
+                            SCError()
+                        )
                     );
                 }
                 Ok(current)
@@ -627,7 +789,13 @@ mod platform {
             // A VPN or managed profile can override the primary service's
             // preferences. Check the active proxy dictionary as well.
             let raw = unsafe { SCDynamicStoreCopyProxies(ptr::null()) };
-            ensure!(!raw.is_null(), "无法读取当前生效的系统代理");
+            ensure!(
+                !raw.is_null(),
+                tr!(
+                    "无法读取当前生效的系统代理",
+                    "Could not read the active system proxy settings"
+                )
+            );
             let dict = unsafe { Dict::wrap_under_create_rule(raw.cast()) };
             let live = Self::snapshot(&self.service, &dict)?;
             Ok(KEYS[..6]
@@ -739,18 +907,27 @@ mod platform {
     pub(super) struct Settings;
     impl Settings {
         pub(super) fn references(&self, _: u16) -> Result<bool> {
-            bail!("当前平台不支持系统代理检查")
+            bail!(tr!(
+                "当前平台不支持系统代理检查",
+                "System proxy checks are unavailable on this platform"
+            ))
         }
     }
     impl Proxy for Settings {
         fn read(_: Option<&Self>) -> Result<Self> {
-            bail!("当前平台不支持自动设置系统代理")
+            bail!(tr!(
+                "当前平台不支持自动设置系统代理",
+                "Automatic system proxy setup is unavailable on this platform"
+            ))
         }
         fn local(&self, _: u16) -> Self {
             Self
         }
         fn replace(&self, _: &Self) -> Result<()> {
-            bail!("当前平台不支持自动设置系统代理")
+            bail!(tr!(
+                "当前平台不支持自动设置系统代理",
+                "Automatic system proxy setup is unavailable on this platform"
+            ))
         }
     }
 }

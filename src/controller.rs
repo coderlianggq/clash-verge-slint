@@ -30,6 +30,7 @@ pub struct Settings {
     pub active: String,
     #[serde(alias = "dark")]
     pub theme_mode: crate::theme::Mode,
+    pub language: crate::i18n::Language,
     pub silent: bool,
     pub resume: bool,
     pub auto_update: bool,
@@ -43,6 +44,7 @@ impl Default for Settings {
             controller: 19097,
             active: String::new(),
             theme_mode: crate::theme::Mode::System,
+            language: crate::i18n::Language::System,
             silent: false,
             resume: false,
             auto_update: false,
@@ -57,18 +59,23 @@ impl Settings {
         if !path.exists() {
             return Ok(Self::default());
         }
-        serde_json::from_slice(&fs::read(path)?).context("无法读取 settings.json，请检查设置文件")
+        serde_json::from_slice(&fs::read(path)?).context(tr!(
+            "无法读取 settings.json，请检查设置文件",
+            "Could not read settings.json. Check the settings file."
+        ))
     }
     fn save(&self, d: &Path) -> Result<()> {
         let temp = d.join("settings.json.tmp");
         fs::write(&temp, serde_json::to_vec_pretty(self)?)?;
-        fs::rename(temp, d.join("settings.json")).context("设置保存失败")
+        fs::rename(temp, d.join("settings.json"))
+            .context(tr!("设置保存失败", "Could not save settings."))
     }
 }
 
 #[derive(Serialize, Deserialize)]
 pub struct Snapshot {
     pub cfg: Settings,
+    pub english: bool,
     pub online: bool,
     pub service_mode: String,
     pub sort_delay: bool,
@@ -139,7 +146,7 @@ struct Worker {
     last_auto: Instant,
     owns_proxy: bool,
     autostart: bool,
-    media: std::collections::HashMap<String, Item>,
+    media: std::collections::HashMap<String, data::MediaResult>,
 }
 fn stop(flag: &mut Option<Flag>) {
     if let Some(f) = flag.take() {
@@ -148,7 +155,9 @@ fn stop(flag: &mut Option<Flag>) {
 }
 impl Worker {
     fn client(&self) -> Result<&Client> {
-        self.engine.client().context("请先启动内核")
+        self.engine
+            .client()
+            .context(tr!("请先启动内核", "Start the core first."))
     }
     fn active(&self) -> String {
         self.profiles
@@ -162,22 +171,27 @@ impl Worker {
     }
     fn state(&self) {
         let current = if self.mode == "direct" {
-            ("直连模式".into(), "DIRECT".into(), vec![])
+            (
+                tr!("直连模式", "Direct mode").into(),
+                "DIRECT".into(),
+                vec![],
+            )
         } else {
             self.nodes.primary()
         };
         post(Event::State(Snapshot {
             cfg: self.cfg.clone(),
+            english: crate::i18n::english(),
             online: self.engine.client().is_some(),
             #[cfg(windows)]
             service_mode: crate::elevation::status(),
             #[cfg(not(windows))]
             service_mode: if self.engine.elevated() {
-                "按需 TUN"
+                tr!("按需 TUN", "On-demand TUN")
             } else if self.engine.client().is_some() {
-                "普通内核"
+                tr!("普通内核", "Regular core")
             } else {
-                "未运行"
+                tr!("未运行", "Offline")
             }
             .into(),
             version: self.version.clone(),
@@ -235,10 +249,10 @@ impl Worker {
         clash_verge_media_unlock::names()
             .into_iter()
             .map(|name| {
-                self.media
-                    .get(&name)
-                    .cloned()
-                    .unwrap_or_else(|| data::media_item(&name, "", String::new(), String::new()))
+                self.media.get(&name).map_or_else(
+                    || data::media_item(&name, "", String::new(), String::new()),
+                    |result| result.row(&name),
+                )
             })
             .filter(|r| {
                 r.title.to_lowercase().contains(&self.query)
@@ -257,23 +271,26 @@ impl Worker {
         let (items, empty) = match self.page {
             2 => (
                 data::profile_items(&self.profiles, &self.cfg.active),
-                "尚未添加订阅或本地配置",
+                tr!(
+                    "尚未添加订阅或本地配置",
+                    "Add a subscription or a local profile to get started."
+                ),
             ),
             0 | 7 | -1 => {
                 return Ok(());
             }
-            _ if self.engine.client().is_none() => (vec![], "内核未启动"),
+            _ if self.engine.client().is_none() => (vec![], tr!("内核未启动", "Core is offline")),
             1 => (
                 self.nodes.rows(&self.expanded, q, self.cfg.sort_delay),
-                "没有匹配的代理组",
+                tr!("没有匹配的代理组", "No matching proxy groups"),
             ),
             3 => (
                 data::connections(&self.client()?.get("/connections")?, q),
-                "暂无活动连接",
+                tr!("暂无活动连接", "No active connections"),
             ),
             4 => (
                 data::rules(&self.client()?.get("/rules")?, q),
-                "没有匹配的规则",
+                tr!("没有匹配的规则", "No matching rules"),
             ),
             5 => (
                 self.logs
@@ -284,17 +301,29 @@ impl Worker {
                     .filter(|v| v.to_lowercase().contains(q))
                     .map(|v| data::log_item(v))
                     .collect(),
-                "正在等待内核日志",
+                tr!("正在等待内核日志", "Waiting for core logs…"),
             ),
-            6 => (self.nodes.tests(q), "没有可测试的节点"),
-            8 => (self.services(), "没有匹配的服务"),
+            6 => (
+                self.nodes.tests(q),
+                tr!("没有可测试的节点", "No nodes to test"),
+            ),
+            8 => (
+                self.services(),
+                tr!("没有匹配的服务", "No matching services"),
+            ),
             9 => (
                 data::providers(&self.client()?.get("/providers/proxies")?, q, false),
-                "此配置没有外部代理集合",
+                tr!(
+                    "此配置没有外部代理集合",
+                    "This profile has no external proxy providers."
+                ),
             ),
             10 => (
                 data::providers(&self.client()?.get("/providers/rules")?, q, true),
-                "此配置没有外部规则集合",
+                tr!(
+                    "此配置没有外部规则集合",
+                    "This profile has no external rule providers."
+                ),
             ),
             _ => return Ok(()),
         };
@@ -367,7 +396,13 @@ impl Worker {
         self.last_rows = None;
     }
     fn activate(&mut self, id: String) -> Result<()> {
-        ensure!(!id.is_empty(), "请先在订阅页面添加配置");
+        ensure!(
+            !id.is_empty(),
+            tr!(
+                "请先在订阅页面添加配置",
+                "Add a profile on the Profiles page first."
+            )
+        );
         if self.engine.running() {
             self.engine.reload(&id)?;
         } else {
@@ -384,15 +419,24 @@ impl Worker {
         if self.owns_proxy {
             ensure!(
                 self.backup(),
-                "系统代理备份已丢失，请核对系统设置后再停止内核"
+                tr!(
+                    "系统代理备份已丢失，请核对系统设置后再停止内核",
+                    "System proxy backup missing. Check your system settings before stopping the core."
+                )
             );
             if let Err(problem) = sysproxy::disable(&self.dir) {
                 // An unrelated proxy can replace us while we are running.
                 // Never overwrite it. Retain the backup if it cannot be verified.
                 if !matches!(sysproxy::still_points_here(&self.dir), Ok(false)) {
-                    return Err(problem).context("恢复失败，请先在系统网络设置中核对代理");
+                    return Err(problem).context(tr!(
+                        "恢复失败，请先在系统网络设置中核对代理",
+                        "Restore failed. Check the proxy in system network settings."
+                    ));
                 }
-                notify("代理已被外部更改，保留现有设置和原备份");
+                notify(tr!(
+                    "代理已被外部更改，保留现有设置和原备份",
+                    "The system proxy changed externally. The current settings and backup were kept."
+                ));
             }
             self.owns_proxy = false;
             self.system = false;
@@ -407,15 +451,19 @@ impl Worker {
     }
     fn test(&mut self, names: Vec<String>, media: bool) -> Result<()> {
         let c = self.client()?.clone();
-        ensure!(!names.is_empty(), "没有可测试的节点");
-        ensure!(self.testing.is_none(), "正在测试，请稍候");
+        ensure!(
+            !names.is_empty(),
+            tr!("没有可测试的节点", "No nodes to test")
+        );
+        ensure!(
+            self.testing.is_none(),
+            tr!("正在测试，请稍候", "A test is in progress. Please wait.")
+        );
         let port = self.cfg.port;
         if media {
             for name in &names {
-                self.media.insert(
-                    name.clone(),
-                    data::media_item(name, "测试中", String::new(), String::new()),
-                );
+                self.media
+                    .insert(name.clone(), data::MediaResult::pending());
             }
         }
         let jobs = Arc::new(Mutex::new(names));
@@ -473,10 +521,16 @@ impl Worker {
         }
         self.refresh_profiles()?;
         if errors > 0 {
-            bail!("更新成功 {count} 项，失败 {errors} 项，运行中的配置未更改");
+            bail!(trf!(
+                "更新成功 {count} 项，失败 {errors} 项，运行中的配置未更改",
+                "Updated {count} profiles. {errors} failed. The running profile is unchanged."
+            ));
         }
         if !automatic {
-            notify(format!("已更新 {count} 项，重载后生效"));
+            notify(trf!(
+                "已更新 {count} 项，重载后生效",
+                "Updated {count} profiles. Reload to apply changes."
+            ));
         }
         Ok(())
     }
@@ -495,12 +549,18 @@ impl Worker {
     fn switch_tun(&mut self, op: &str) -> Result<()> {
         match op {
             "tun-start" => {
-                ensure!(!self.engine.elevated() && !self.tun, "TUN 已开启");
+                ensure!(
+                    !self.engine.elevated() && !self.tun,
+                    tr!("TUN 已开启", "TUN is on.")
+                );
                 self.client()?;
                 notify(if cfg!(windows) {
-                    "正在启动 TUN 服务…"
+                    tr!("正在启动 TUN 服务…", "Starting the TUN service…")
                 } else {
-                    "请在系统窗口中授权启动 TUN…"
+                    tr!(
+                        "请在系统窗口中授权启动 TUN…",
+                        "Approve the system prompt to start TUN…"
+                    )
                 });
                 self.reset();
                 let result = self.engine.enable_tun(&self.mode);
@@ -512,9 +572,12 @@ impl Worker {
                 result?;
                 if refreshed.is_err() || !self.tun {
                     self.revert_tun()?;
-                    bail!("内核状态无法确认，已取消 TUN");
+                    bail!(tr!(
+                        "内核状态无法确认，已取消 TUN",
+                        "Could not confirm the core status. TUN was cancelled."
+                    ));
                 }
-                notify("TUN 已开启");
+                notify(tr!("TUN 已开启", "TUN is on."));
             }
             "tun-stop" => {
                 if self.engine.elevated() {
@@ -523,11 +586,17 @@ impl Worker {
                     self.client()?.set_tun(false)?;
                     self.home.invalidate(false);
                     self.refresh_core()?;
-                    ensure!(!self.tun, "内核仍在使用 TUN，请停止内核");
+                    ensure!(
+                        !self.tun,
+                        tr!(
+                            "内核仍在使用 TUN，请停止内核",
+                            "TUN is still active. Stop the core."
+                        )
+                    );
                 }
-                notify("已关闭 TUN");
+                notify(tr!("已关闭 TUN", "TUN is off."));
             }
-            _ => bail!("无效的 TUN 操作"),
+            _ => bail!(tr!("无效的 TUN 操作", "Invalid TUN action.")),
         }
         Ok(())
     }
@@ -550,7 +619,10 @@ impl Worker {
             "ip-refresh" | "site-test" | "site-all" => {
                 ensure!(
                     self.page == 0 && self.engine.running(),
-                    "请先启动内核并打开首页"
+                    tr!(
+                        "请先启动内核并打开首页",
+                        "Start the core and open the dashboard."
+                    )
                 );
                 if op == "ip-refresh" {
                     self.home.query_ip(self.cfg.port, &self.tx);
@@ -561,6 +633,7 @@ impl Worker {
                 }
             }
             "page" => {
+                self.sync_language();
                 self.page = a.parse()?;
                 self.query.clear();
                 self.last_rows = None;
@@ -569,7 +642,7 @@ impl Worker {
                     self.logs.lock().unwrap().clear();
                     self.nodes = Nodes::default();
                     stop(&mut self.testing);
-                    self.media.retain(|_, r| r.state != 3);
+                    self.media.retain(|_, r| !r.is_pending());
                     self.epoch += 1;
                 } else {
                     if self.page == 2 {
@@ -591,7 +664,7 @@ impl Worker {
             }
             "filter" => self.query = a.to_lowercase(),
             "import" => {
-                notify("正在导入配置…");
+                notify(tr!("正在导入配置…", "Importing profile…"));
                 let before = self.profiles.len();
                 let p = profiles::import(&self.dir, &a)?;
                 if self.cfg.active.is_empty() {
@@ -601,66 +674,80 @@ impl Worker {
                 self.refresh_profiles()?;
                 post(Event::FinishImport);
                 if self.profiles.len() > before + 1 {
-                    notify(format!(
+                    notify(trf!(
                         "已迁移 {} 个配置副本，请选择要运行的配置",
+                        "Imported {} profiles. Select one to start.",
                         self.profiles.len() - before
                     ));
                     return Ok(());
                 }
-                notify(format!(
+                notify(trf!(
                     "已导入 {}，点击「{}」运行",
+                    "Imported {}. Click “{}” to run it.",
                     p.name,
                     if self.cfg.active == p.id {
-                        "启动"
+                        tr!("启动", "Start")
                     } else {
-                        "使用"
+                        tr!("使用", "Use")
                     }
                 ));
             }
             "activate" => {
-                notify("正在校验配置…");
+                notify(tr!("正在校验配置…", "Validating profile…"));
                 self.activate(a)?;
-                notify("配置已生效");
+                notify(tr!("配置已生效", "Profile applied."));
             }
             "power" => {
                 if self.engine.running() {
                     self.shutdown()?;
-                    notify("内核已停止");
+                    notify(tr!("内核已停止", "Core stopped."));
                 } else {
-                    notify("正在启动内核…");
+                    notify(tr!("正在启动内核…", "Starting the core…"));
                     self.activate(self.cfg.active.clone())?;
-                    notify("内核已启动");
+                    notify(tr!("内核已启动", "Core started."));
                 }
             }
             "remove" => {
                 ensure!(
                     !self.engine.running() || self.cfg.active != a,
-                    "请先停止内核或切换配置"
+                    tr!(
+                        "请先停止内核或切换配置",
+                        "Stop the core or switch profiles first."
+                    )
                 );
                 profiles::remove(&self.dir, &a)?;
                 self.refresh_profiles()?;
-                notify("已删除本地副本");
+                notify(tr!("已删除本地副本", "Local copy deleted."));
             }
             "update" => {
-                notify("正在更新配置…");
+                notify(tr!("正在更新配置…", "Updating profile…"));
                 profiles::update(&self.dir, if a.is_empty() { &self.cfg.active } else { &a })?;
                 self.refresh_profiles()?;
-                notify("已更新本地副本，重载后生效");
+                notify(tr!(
+                    "已更新本地副本，重载后生效",
+                    "Local copy updated. Reload to apply changes."
+                ));
             }
             "update-all" => {
-                notify("正在刷新配置…");
+                notify(tr!("正在刷新配置…", "Refreshing profiles…"));
                 self.update_all(false)?;
             }
             "edit" => {
                 let text = fs::read_to_string(profiles::path(&self.dir, &a))?;
-                ensure!(text.len() <= 4 * 1024 * 1024, "文件超过 4 MiB");
+                ensure!(
+                    text.len() <= 4 * 1024 * 1024,
+                    tr!("文件超过 4 MiB", "The file exceeds 4 MiB.")
+                );
                 post(Event::Edit(a, text));
             }
             "save" => {
                 profiles::save(&self.dir, &a, &b)?;
                 post(Event::Saved);
                 self.refresh_profiles()?;
-                notify("已保存本地副本，重载后生效");
+                notify(tr!(
+                    "已保存本地副本，重载后生效",
+                    "Local copy saved. Reload to apply changes."
+                ));
             }
             "expand" => {
                 if self.expanded == a {
@@ -670,12 +757,13 @@ impl Worker {
                 }
             }
             "select" => {
-                self.client()?
-                    .select(&a, &b)
-                    .context("切换失败，请确认该组支持手动选择")?;
+                self.client()?.select(&a, &b).context(tr!(
+                    "切换失败，请确认该组支持手动选择",
+                    "Switch failed. Check whether this group allows manual selection."
+                ))?;
                 self.clear_probes();
                 self.refresh_core()?;
-                notify(format!("已切换到 {b}"));
+                notify(trf!("已切换到 {b}", "Switched to {b}"));
             }
             "mode" => {
                 self.client()?.set_mode(&a)?;
@@ -686,7 +774,10 @@ impl Worker {
             "system" => {
                 ensure!(
                     !self.owns_proxy || self.backup(),
-                    "系统代理备份已丢失，未改动系统设置"
+                    tr!(
+                        "系统代理备份已丢失，未改动系统设置",
+                        "System proxy backup missing. System settings are unchanged."
+                    )
                 );
                 if self.backup() {
                     sysproxy::disable(&self.dir)?;
@@ -704,13 +795,16 @@ impl Worker {
                 self.system = sysproxy::status(&self.dir)?;
                 ensure!(
                     self.system == self.owns_proxy,
-                    "系统代理未生效，请检查当前网络或恢复原设置"
+                    tr!(
+                        "系统代理未生效，请检查当前网络或恢复原设置",
+                        "System proxy did not take effect. Check your network or restore previous settings."
+                    )
                 );
             }
             "disconnect" => {
                 ensure!(
                     a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !a.is_empty(),
-                    "连接 ID 无效"
+                    tr!("连接 ID 无效", "Invalid connection ID.")
                 );
                 self.client()?.delete(&format!("/connections/{a}"))?;
             }
@@ -726,26 +820,35 @@ impl Worker {
             "test-group" => {
                 ensure!(
                     self.page == 1 && self.nodes.groups.contains(&a),
-                    "代理组已变化，请刷新"
+                    tr!(
+                        "代理组已变化，请刷新",
+                        "The proxy group changed. Please refresh."
+                    )
                 );
                 self.test(self.nodes.members(&a), false)?;
                 self.expanded = a.clone();
-                notify(format!("正在测速 · {a}"));
+                notify(trf!("正在测速 · {a}", "Testing latency · {a}"));
             }
             "test" => {
                 self.test(vec![a.clone()], false)?;
-                notify(format!("正在测试 {a}…"));
+                notify(trf!("正在测试 {a}…", "Testing {a}…"));
             }
             "service" => {
                 self.test(vec![a], true)?;
-                notify("正在检测服务…");
+                notify(tr!("正在检测服务…", "Checking service availability…"));
             }
             "provider" => {
-                ensure!(matches!(self.page, 9 | 10), "请在集合页面更新");
+                ensure!(
+                    matches!(self.page, 9 | 10),
+                    tr!(
+                        "请在集合页面更新",
+                        "Update the provider on its Providers page."
+                    )
+                );
                 self.client()?.update_provider(self.page == 10, &a)?;
                 self.home.invalidate(self.page == 10);
                 self.refresh_core()?;
-                notify("已更新集合");
+                notify(tr!("已更新集合", "Provider updated."));
             }
             "autostart" => {
                 crate::autostart::set(!self.autostart)?;
@@ -754,9 +857,9 @@ impl Worker {
             "test-all" => {
                 if self.testing.is_some() {
                     stop(&mut self.testing);
-                    self.media.retain(|_, r| r.state != 3);
+                    self.media.retain(|_, r| !r.is_pending());
                     self.epoch += 1;
-                    notify("已停止测速");
+                    notify(tr!("已停止测速", "Testing stopped."));
                 } else {
                     let media = self.page == 8;
                     let list = if media {
@@ -775,19 +878,43 @@ impl Worker {
             "ports" => {
                 ensure!(
                     !self.engine.running() && !self.backup(),
-                    "请先关闭代理和内核"
+                    tr!(
+                        "请先关闭代理和内核",
+                        "Turn off the proxy and stop the core first."
+                    )
                 );
-                let p: u16 = a.trim().parse().context("混合端口无效")?;
-                let c: u16 = b.trim().parse().context("控制端口无效")?;
-                ensure!(p > 0 && c > 0 && c != p, "请设置两个不同的有效端口");
+                let p: u16 = a
+                    .trim()
+                    .parse()
+                    .context(tr!("混合端口无效", "Invalid mixed port."))?;
+                let c: u16 = b
+                    .trim()
+                    .parse()
+                    .context(tr!("控制端口无效", "Invalid controller port."))?;
+                ensure!(
+                    p > 0 && c > 0 && c != p,
+                    tr!(
+                        "请设置两个不同的有效端口",
+                        "Enter two different valid ports."
+                    )
+                );
                 self.cfg.port = p;
                 self.cfg.controller = c;
                 self.cfg.save(&self.dir)?;
-                notify("端口已保存");
+                notify(tr!("端口已保存", "Ports saved."));
+            }
+            "language" => {
+                let mut next = self.cfg.clone();
+                next.language = crate::i18n::Language::parse(&a)
+                    .context(tr!("语言选项无效", "Invalid language selection"))?;
+                next.save(&self.dir)?;
+                self.cfg = next;
+                self.sync_language();
             }
             "theme" => {
                 let mut next = self.cfg.clone();
-                next.theme_mode = crate::theme::Mode::parse(&a).context("外观选项无效")?;
+                next.theme_mode = crate::theme::Mode::parse(&a)
+                    .context(tr!("外观选项无效", "Invalid theme selection."))?;
                 next.save(&self.dir)?;
                 self.cfg = next;
             }
@@ -800,9 +927,17 @@ impl Worker {
                 *flag = !*flag;
                 self.cfg.save(&self.dir)?;
             }
-            _ => bail!("未知操作"),
+            _ => bail!(tr!("未知操作", "Unknown action.")),
         }
         Ok(())
+    }
+    fn sync_language(&mut self) -> bool {
+        if self.cfg.language.apply() {
+            self.last_rows = None;
+            self.home.clear_localized_error();
+            return true;
+        }
+        false
     }
     fn run(&mut self, rx: Receiver<Msg>) {
         if let Err(e) = self.refresh_profiles() {
@@ -812,9 +947,10 @@ impl Worker {
         self.owns_proxy = self.system
             || (self.backup() && sysproxy::still_points_here(&self.dir).unwrap_or(false));
         if self.backup() {
-            fail(anyhow::anyhow!(
-                "检测到系统代理备份，请在设置页检查并恢复原代理"
-            ));
+            fail(anyhow::anyhow!(tr!(
+                "检测到系统代理备份，请在设置页检查并恢复原代理",
+                "A system proxy backup was found. Review it in Settings to restore the previous proxy."
+            )));
         }
         if self.cfg.resume && !self.cfg.active.is_empty() {
             if let Err(e) = self.activate(self.cfg.active.clone()) {
@@ -824,6 +960,7 @@ impl Worker {
         self.state();
         let mut tick = Instant::now();
         let mut last_list = Instant::now();
+        let mut last_language_check = Instant::now();
         let mut dirty = false;
         loop {
             let mut redraw = true;
@@ -848,7 +985,10 @@ impl Worker {
                             let reason = e.to_string();
                             let diagnostic = format!(
                                 "[error] TUN · {}",
-                                reason.lines().next().unwrap_or("操作失败")
+                                reason
+                                    .lines()
+                                    .next()
+                                    .unwrap_or(tr!("操作失败", "Operation failed"))
                             );
                             let mut logs = self.logs.lock().unwrap();
                             if logs.len() >= 300 {
@@ -870,7 +1010,11 @@ impl Worker {
                                 chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
                             self.media.insert(
                                 name.clone(),
-                                data::media_item(&name, &value, region, checked),
+                                data::MediaResult {
+                                    status: value,
+                                    region,
+                                    checked,
+                                },
                             );
                         } else {
                             self.nodes.delays.insert(name, value);
@@ -890,7 +1034,7 @@ impl Worker {
                         continue;
                     }
                     self.testing = None;
-                    notify("测试完成");
+                    notify(tr!("测试完成", "Tests complete."));
                     self.state();
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => redraw = false,
@@ -898,6 +1042,15 @@ impl Worker {
             }
             if tick.elapsed() >= Duration::from_secs(1) {
                 tick = Instant::now();
+                if self.cfg.language == crate::i18n::Language::System
+                    && last_language_check.elapsed() >= Duration::from_secs(15)
+                {
+                    last_language_check = tick;
+                    if self.sync_language() {
+                        self.state();
+                        redraw = true;
+                    }
+                }
                 let request = self.dir.join("show.request");
                 if request.exists() && fs::remove_file(request).is_ok() {
                     post(Event::Open(0));
@@ -906,7 +1059,10 @@ impl Worker {
                 // Release the service if a refresh reports that TUN is no longer active.
                 if self.engine.elevated() && (!self.tun || !self.engine.running()) {
                     match self.revert_tun() {
-                        Ok(()) => fail(anyhow::anyhow!("TUN 已停止，已恢复普通内核")),
+                        Ok(()) => fail(anyhow::anyhow!(tr!(
+                            "TUN 已停止，已恢复普通内核",
+                            "TUN stopped. The regular core is running again."
+                        ))),
                         Err(e) => fail(e),
                     }
                     self.streams();
@@ -921,7 +1077,10 @@ impl Worker {
                     let _ = self.refresh_core();
                     self.state();
                     redraw = true;
-                    fail(anyhow::anyhow!("Mihomo 意外退出，请检查配置或端口"));
+                    fail(anyhow::anyhow!(tr!(
+                        "Mihomo 意外退出，请检查配置或端口",
+                        "Mihomo stopped unexpectedly. Check the profile and ports."
+                    )));
                 }
                 if self.cfg.auto_update && self.last_auto.elapsed() >= Duration::from_secs(3600) {
                     self.last_auto = tick;
@@ -990,4 +1149,26 @@ pub fn start(dir: PathBuf, cfg: Settings) -> (Sender<Msg>, thread::JoinHandle<()
         worker.run(rx);
     });
     (tx, thread)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn old_settings_follow_system_without_losing_other_preferences() -> Result<()> {
+        let mut cfg: Settings =
+            serde_json::from_str(r#"{"port":17799,"dark":true,"silent":true}"#)?;
+        assert_eq!(cfg.language, crate::i18n::Language::System);
+        assert_eq!(cfg.theme_mode, crate::theme::Mode::Dark);
+        for choice in ["en", "zh-CN", "system"] {
+            cfg.language = crate::i18n::Language::parse(choice).unwrap();
+            let saved = serde_json::to_value(&cfg)?;
+            assert_eq!(saved["language"], choice);
+            cfg = serde_json::from_value(saved)?;
+            assert_eq!(cfg.port, 17799);
+            assert!(cfg.silent);
+            assert_eq!(cfg.language.key(), choice);
+        }
+        Ok(())
+    }
 }

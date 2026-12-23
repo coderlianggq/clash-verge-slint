@@ -38,10 +38,10 @@ pub fn unix() -> u64 {
 fn age(t: u64) -> String {
     let d = unix().saturating_sub(t);
     match d {
-        0..60 => "刚刚".into(),
-        60..3600 => format!("{} 分钟前", d / 60),
-        3600..86400 => format!("{} 小时前", d / 3600),
-        _ => format!("{} 天前", d / 86400),
+        0..60 => tr!("刚刚", "Just now").into(),
+        60..3600 => trf!("{} 分钟前", "{} min ago", d / 60),
+        3600..86400 => trf!("{} 小时前", "{} h ago", d / 3600),
+        _ => trf!("{} 天前", "{} d ago", d / 86400),
     }
 }
 pub fn profile_items(list: &[Profile], active: &str) -> Vec<Item> {
@@ -53,15 +53,15 @@ pub fn profile_items(list: &[Profile], active: &str) -> Vec<Item> {
             detail: format!(
                 "{}  ·  {}",
                 if p.source.starts_with("http") {
-                    "远程订阅"
+                    tr!("远程订阅", "Subscription")
                 } else {
-                    "本地文件"
+                    tr!("本地文件", "Local file")
                 },
                 age(p.updated)
             ),
             state: i32::from(p.id == active),
             value: if p.id == active {
-                "当前".into()
+                tr!("当前", "Active").into()
             } else {
                 String::new()
             },
@@ -258,7 +258,11 @@ impl Nodes {
             detail,
             key: group.into(),
             state,
-            value: delay,
+            value: match delay.as_str() {
+                "超时" => tr!("超时", "Timeout").to_owned(),
+                "失败" => tr!("失败", "Failed").to_owned(),
+                _ => delay,
+            },
             ..Default::default()
         }
     }
@@ -311,7 +315,7 @@ impl Nodes {
                 title: g.clone(),
                 detail: now.clone(),
                 badge: string(group, "type"),
-                value: format!("{} 个节点", members.len()),
+                value: trf!("{} 个节点", "{} nodes", members.len()),
                 state: if expanded { 3 } else { 0 },
                 ..Default::default()
             });
@@ -364,9 +368,13 @@ pub fn providers(v: &Value, q: &str, rules: bool) -> Vec<Item> {
             }
             let kind = string(p, "vehicleType");
             let count = if rules {
-                format!("{} 条规则", p["ruleCount"].as_u64().unwrap_or(0))
+                trf!(
+                    "{} 条规则",
+                    "{} rules",
+                    p["ruleCount"].as_u64().unwrap_or(0)
+                )
             } else {
-                format!("{} 个节点", seq(p, "proxies").len())
+                trf!("{} 个节点", "{} nodes", seq(p, "proxies").len())
             };
             let date = string(p, "updatedAt")
                 .chars()
@@ -414,30 +422,82 @@ pub fn node_lines(rows: &[Item], cols: usize) -> Vec<NodeLine> {
     }
     lines
 }
-pub fn media_item(name: &str, status: &str, region: String, checked: String) -> Item {
-    let (state, label) = match status {
-        "" => (0, "未测试"),
-        "测试中" => (3, "测试中"),
-        "可用" => (1, "支持"),
-        "可用，地区未知" => (1, "支持 · 地区未知"),
-        "不可用" => (2, "不支持"),
-        "仅限自制内容" | "即将上线" | "需人机验证，结果未确定" | "未知" => {
-            (4, status)
+// Store the outcome and service ID, not a pre-rendered card. Changing
+// language can then re-render past results without issuing any new requests.
+pub struct MediaResult {
+    pub status: String,
+    pub region: String,
+    pub checked: String,
+}
+
+impl MediaResult {
+    pub fn pending() -> Self {
+        Self {
+            status: "测试中".into(),
+            region: String::new(),
+            checked: String::new(),
         }
-        _ => (2, status),
+    }
+    pub fn is_pending(&self) -> bool {
+        self.status == "测试中"
+    }
+    pub fn row(&self, name: &str) -> Item {
+        media_item(
+            name,
+            &self.status,
+            self.region.clone(),
+            self.checked.clone(),
+        )
+    }
+}
+
+pub fn media_item(name: &str, status: &str, region: String, checked: String) -> Item {
+    render_media(name, status, region, checked, crate::i18n::english())
+}
+
+fn render_media(name: &str, status: &str, region: String, checked: String, english: bool) -> Item {
+    let (state, zh, en) = match status {
+        "" => (0, "未测试", "Not tested"),
+        "测试中" => (3, "测试中", "Testing"),
+        "可用" => (1, "支持", "Supported"),
+        "可用，地区未知" => (1, "支持 · 地区未知", "Supported · Region unknown"),
+        "不可用" => (2, "不支持", "Unavailable"),
+        "仅限自制内容" => (4, status, "Originals only"),
+        "即将上线" => (4, status, "Coming soon"),
+        "需人机验证，结果未确定" => (4, status, "Verification required"),
+        "未知" => (4, status, "Unknown"),
+        "地区不支持" => (2, status, "Region not supported"),
+        "网络连接失败" => (2, status, "Connection failed"),
+        "当前 IP 受限" => (2, status, "IP restricted"),
+        _ => (2, status, "Test failed"),
     };
-    let title = name;
+    let title = match (english, name) {
+        (true, "哔哩哔哩大陆") => "Bilibili Mainland",
+        (true, "哔哩哔哩港澳台") => "Bilibili HK/MO/TW",
+        _ => name,
+    };
     Item {
         kind: "media".into(),
         key: name.into(),
         title: title.into(),
-        value: label.into(),
+        value: if english { en } else { zh }.into(),
         detail: if checked.is_empty() {
-            "上次测试  —".to_owned()
+            if english {
+                "Last tested  —"
+            } else {
+                "上次测试  —"
+            }
+            .to_owned()
         } else {
             checked
         },
-        badge: region,
+        badge: if english {
+            region
+                .replace("（即将上线）", " (soon)")
+                .replace("（来自首页）", " (homepage)")
+        } else {
+            region
+        },
         state,
     }
 }
@@ -479,6 +539,22 @@ mod card_tests {
             ]
         );
         assert_eq!(node_lines(&rows, 3).len(), 4);
+    }
+    #[test]
+    fn language_changes_preserve_service_actions_and_previous_results() {
+        let name = "哔哩哔哩港澳台";
+        let mut card = MediaResult::pending();
+        assert!(card.is_pending());
+        card.status = "可用".into();
+        assert!(!card.is_pending());
+        for english in [true, false] {
+            let r = render_media(name, &card.status, "HK".into(), "12:00".into(), english);
+            assert_eq!(r.key, name);
+            assert_eq!(r.title, if english { "Bilibili HK/MO/TW" } else { name });
+            assert_eq!(r.value, if english { "Supported" } else { "支持" });
+            assert_eq!(r.detail, "12:00");
+            assert_eq!(r.badge, "HK");
+        }
     }
     #[test]
     fn unlock_cards_distinguish_failures_regions_and_partial_results() {

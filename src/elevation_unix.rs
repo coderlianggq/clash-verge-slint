@@ -26,13 +26,19 @@ fn paths(tun: &Value, keys: &[&str]) -> Result<Vec<IpNet>> {
         let Some(values) = tun.get(*key).filter(|v| !v.is_null()) else {
             continue;
         };
-        for v in values.as_sequence().context("TUN 路由应为 CIDR 列表")? {
+        for v in values.as_sequence().context(tr!(
+            "TUN 路由应为 CIDR 列表",
+            "TUN routes must be a list of CIDR blocks"
+        ))? {
             let net = v
                 .as_str()
                 .and_then(|s| s.parse::<IpNet>().ok())
-                .context("TUN 地址段格式无效")?;
+                .context(tr!("TUN 地址段格式无效", "Invalid TUN address range"))?;
             nets.push(net.trunc());
-            ensure!(nets.len() <= ipc::MAX_ROUTES, "TUN 路由数量超出限制");
+            ensure!(
+                nets.len() <= ipc::MAX_ROUTES,
+                tr!("TUN 路由数量超出限制", "Too many TUN routes")
+            );
         }
     }
     Ok(IpNet::aggregate(&nets))
@@ -49,7 +55,10 @@ fn split(net: IpNet, exclude: &[IpNet], out: &mut Vec<IpNet>) -> Result<()> {
     } else {
         ensure!(
             out.len() < ipc::MAX_ROUTES,
-            "展开后的 TUN 路由超过 128 条，请简化排除地址"
+            tr!(
+                "展开后的 TUN 路由超过 128 条，请简化排除地址",
+                "The expanded list exceeds 128 TUN routes. Simplify the excluded address ranges."
+            )
         );
         out.push(net);
     }
@@ -61,8 +70,12 @@ struct Plan {
 }
 impl Plan {
     fn new(payload: &str) -> Result<Self> {
-        let cfg: Value =
-            serde_yaml::from_str(payload).map_err(|_| anyhow::anyhow!("无法读取临时 TUN 配置"))?;
+        let cfg: Value = serde_yaml::from_str(payload).map_err(|_| {
+            anyhow::anyhow!(tr!(
+                "无法读取临时 TUN 配置",
+                "Could not read the temporary TUN configuration"
+            ))
+        })?;
         let tun = &cfg["tun"];
         for key in [
             "route-address-set",
@@ -76,12 +89,18 @@ impl Plan {
         ] {
             ensure!(
                 tun[key].is_null() || tun[key].as_sequence().is_some_and(Vec::is_empty),
-                "当前平台的按需 TUN 不支持 {key}，已保留普通内核"
+                trf!(
+                    "当前平台的按需 TUN 不支持 {key}，已保留普通内核",
+                    "On-demand TUN on this platform does not support {key}. The standard core is still running."
+                )
             );
         }
         ensure!(
             tun["auto-redirect"] != true && tun["strict-route"] != true,
-            "当前平台的按需 TUN 不支持自动重定向或严格路由"
+            tr!(
+                "当前平台的按需 TUN 不支持自动重定向或严格路由",
+                "On-demand TUN on this platform does not support automatic redirection or strict routing"
+            )
         );
         let v6 = cfg["ipv6"].as_bool().unwrap_or(false);
         let mut include = paths(
@@ -112,7 +131,10 @@ impl Plan {
                 split(net, &exclude, &mut nets)?;
             }
         }
-        ensure!(!nets.is_empty(), "没有可用的 TUN 路由");
+        ensure!(
+            !nets.is_empty(),
+            tr!("没有可用的 TUN 路由", "No usable TUN routes")
+        );
         Ok(Self { v6, nets })
     }
     fn send(&self, mut conn: impl Write) -> Result<()> {
@@ -132,10 +154,16 @@ fn request(uid: u32, id: &str) -> Result<Command> {
     use std::os::unix::fs::MetadataExt;
     let path = Path::new("/usr/lib/clash-verge-slint/verge-tun");
     for p in path.ancestors() {
-        let m = fs::symlink_metadata(p).context("请先安装官方 DEB 安装包")?;
+        let m = fs::symlink_metadata(p).context(tr!(
+            "请先安装官方 DEB 安装包",
+            "Install the official DEB package first"
+        ))?;
         ensure!(
             m.uid() == 0 && m.mode() & 0o022 == 0 && !m.is_symlink(),
-            "TUN 辅助程序路径权限不正确，请重新安装"
+            tr!(
+                "TUN 辅助程序路径权限不正确，请重新安装",
+                "Incorrect permissions on the TUN helper path. Reinstall the app."
+            )
         );
     }
     let mut cmd = Command::new("/usr/bin/pkexec");
@@ -147,24 +175,34 @@ fn request(uid: u32, id: &str) -> Result<Command> {
 }
 #[cfg(target_os = "macos")]
 fn request(uid: u32, id: &str) -> Result<Command> {
-    let digest =
-        option_env!("VERGE_TUN_HELPER_SHA256").context("请使用 DMG 中已绑定 TUN 助手的应用")?;
+    let digest = option_env!("VERGE_TUN_HELPER_SHA256").context(tr!(
+        "请使用 DMG 中已绑定 TUN 助手的应用",
+        "Use the app from the DMG that includes the verified TUN helper"
+    ))?;
     ensure!(
         digest.len() == 64 && digest.bytes().all(|x| x.is_ascii_hexdigit()),
-        "辅助程序摘要无效"
+        tr!("辅助程序摘要无效", "Invalid TUN helper checksum")
     );
     let app = Path::new("/Applications/Clash Verge Slint.app/Contents/MacOS");
     ensure!(
         std::env::current_exe()? == app.join("verge-slint"),
-        "请先将应用拖入「应用程序」，再从那里启动"
+        tr!(
+            "请先将应用拖入「应用程序」，再从那里启动",
+            "Drag the app into Applications and launch it from there"
+        )
     );
     // Only constant paths and validated numeric identifiers reach the shell.
     // Copy to a root-only staging directory BEFORE checking the pinned digest.
     // Do not execute a second lookup through a user-writable application path.
+    let prompt = tr!(
+        "Clash Verge Slint 需要创建临时虚拟网卡。关闭 TUN 后辅助程序将退出。",
+        "Clash Verge Slint needs to create a temporary virtual network adapter. The helper will quit when you turn off TUN."
+    );
     let script = r#"on run argv
+set promptText to item 2 of argv
 set shellText to item 1 of argv
 with timeout of 86400 seconds
-    do shell script shellText with prompt "Clash Verge Slint 需要创建临时虚拟网卡。关闭 TUN 后辅助程序将退出。" with administrator privileges
+    do shell script shellText with prompt promptText with administrator privileges
 end timeout
 end run"#;
     let shell = format!(
@@ -179,7 +217,7 @@ test "$(/usr/bin/shasum -a 256 < "$d/helper" | /usr/bin/awk '{{print $1}}')" = '
 "$d/helper" {uid} {id}"#
     );
     let mut cmd = Command::new("/usr/bin/osascript");
-    cmd.args(["-e", script, &shell]);
+    cmd.args(["-e", script, &shell, prompt]);
     Ok(cmd)
 }
 struct Rendezvous(PathBuf);
@@ -212,13 +250,19 @@ fn authorize() -> Result<UnixStream> {
             Stdio::null()
         })
         .spawn()
-        .context("无法启动系统授权，请检查安装文件或桌面授权组件")?;
+        .context(tr!("无法启动系统授权，请检查安装文件或桌面授权组件", "Could not request system authorization. Check the installation and your desktop's authentication agent."))?;
     let until = Instant::now() + Duration::from_secs(120);
     let result = (|| -> Result<UnixStream> {
         loop {
             match listener.accept() {
                 Ok((sock, _)) => {
-                    ensure!(ipc::peer(&sock)? == 0, "虚拟网卡助手未获得系统授权");
+                    ensure!(
+                        ipc::peer(&sock)? == 0,
+                        tr!(
+                            "虚拟网卡助手未获得系统授权",
+                            "The system did not authorize the TUN helper"
+                        )
+                    );
                     sock.set_read_timeout(Some(Duration::from_secs(20)))?;
                     sock.set_write_timeout(Some(Duration::from_secs(5)))?;
                     return Ok(sock);
@@ -227,9 +271,18 @@ fn authorize() -> Result<UnixStream> {
                 Err(e) => return Err(e.into()),
             }
             if child.try_wait()?.is_some() {
-                bail!("已取消授权或 TUN 助手启动失败，请检查安装位置与系统授权组件");
+                bail!(tr!(
+                    "已取消授权或 TUN 助手启动失败，请检查安装位置与系统授权组件",
+                    "Authorization was canceled or the TUN helper failed to start. Check the installation path and system authorization settings."
+                ));
             }
-            ensure!(Instant::now() < until, "系统授权超时，普通代理仍在运行");
+            ensure!(
+                Instant::now() < until,
+                tr!(
+                    "系统授权超时，普通代理仍在运行",
+                    "Authorization timed out. The standard proxy is still running."
+                )
+            );
             sleep(Duration::from_millis(80));
         }
     })();
@@ -288,8 +341,8 @@ impl Broker {
         Ok(())
     }
     pub fn stage(&self, client: &Client, payload: &str) -> Result<()> {
-        let mut cfg: Value =
-            serde_yaml::from_str(payload).map_err(|_| anyhow::anyhow!("临时配置无效"))?;
+        let mut cfg: Value = serde_yaml::from_str(payload)
+            .map_err(|_| anyhow::anyhow!(tr!("临时配置无效", "Invalid temporary configuration")))?;
         // Routing belongs only to the helper. Never ask the ordinary core to
         // run firewall hooks or update system DNS. Bind outbound traffic to
         // the detected physical interface, not the newly-created device.
@@ -300,8 +353,12 @@ impl Broker {
             "stack":"gvisor","mtu":1500,"dns-hijack":cfg["tun"]["dns-hijack"],
             "dns-mode":"disabled","inet6-address":["fdfe:dcba:9876::1/126"]
         }))?;
-        let staged =
-            serde_yaml::to_string(&cfg).map_err(|_| anyhow::anyhow!("无法生成 TUN 配置"))?;
+        let staged = serde_yaml::to_string(&cfg).map_err(|_| {
+            anyhow::anyhow!(tr!(
+                "无法生成 TUN 配置",
+                "Could not generate the TUN configuration"
+            ))
+        })?;
         client.prepare_tun(&staged)
     }
     pub fn verify(&self, view: &serde_json::Value) -> Result<()> {
@@ -312,17 +369,24 @@ impl Broker {
                 && t["auto-detect-interface"] == true
                 && t["file-descriptor"] == self.fd
                 && t["device"] == self.name,
-            "虚拟网卡设备校验未通过"
+            tr!(
+                "虚拟网卡设备校验未通过",
+                "Could not verify the virtual network adapter"
+            )
         );
         Ok(())
     }
     pub fn mark_active(&self) -> Result<()> {
         self.plan.send(&self.conn)?;
         let mut result = [0];
-        (&self.conn)
-            .read_exact(&mut result)
-            .context("无法添加 TUN 路由，检查系统权限或其他 VPN 的路由冲突")?;
-        ensure!(result == *b"1", "TUN 路由未生效");
+        (&self.conn).read_exact(&mut result).context(tr!(
+            "无法添加 TUN 路由，检查系统权限或其他 VPN 的路由冲突",
+            "Could not add TUN routes. Check system permissions and conflicting VPN routes."
+        ))?;
+        ensure!(
+            result == *b"1",
+            tr!("TUN 路由未生效", "TUN routes did not take effect")
+        );
         Ok(())
     }
     pub fn alive(&mut self) -> bool {

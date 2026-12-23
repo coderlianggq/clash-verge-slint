@@ -26,7 +26,10 @@ fn count_rules(reader: impl Read) -> Result<usize> {
         rules: Vec<serde::de::IgnoredAny>,
     }
     let result: Rules = serde_json::from_reader(BufReader::new(reader.take(32 * 1024 * 1024)))
-        .context("无法读取内核规则数量")?;
+        .context(tr!(
+            "无法读取内核规则数量",
+            "Could not read the core's rule count"
+        ))?;
     Ok(result.rules.len())
 }
 
@@ -44,7 +47,10 @@ fn agent() -> &'static ureq::Agent {
 }
 
 fn segment(name: &str) -> Result<String> {
-    ensure!(!matches!(name, "" | "." | ".."), "节点或代理组名称无效");
+    ensure!(
+        !matches!(name, "" | "." | ".."),
+        tr!("节点或代理组名称无效", "Invalid proxy or proxy group name")
+    );
     let encoded: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
     Ok(encoded.replace('+', "%20"))
 }
@@ -52,10 +58,19 @@ fn segment(name: &str) -> Result<String> {
 fn check_status(status: u16) -> Result<()> {
     match status {
         200..=299 => Ok(()),
-        401 | 403 => bail!("控制器拒绝访问，请检查密钥 (HTTP {status})"),
-        300..=399 => bail!("已拒绝控制器重定向 (HTTP {status})"),
-        504 => bail!("请求超时 (HTTP 504)"),
-        _ => bail!("Mihomo 请求失败 (HTTP {status})"),
+        401 | 403 => bail!(trf!(
+            "控制器拒绝访问，请检查密钥 (HTTP {status})",
+            "Controller access denied (HTTP {status}). Check the secret."
+        )),
+        300..=399 => bail!(trf!(
+            "已拒绝控制器重定向 (HTTP {status})",
+            "Blocked a controller redirect (HTTP {status})"
+        )),
+        504 => bail!(tr!("请求超时 (HTTP 504)", "Request timed out (HTTP 504)")),
+        _ => bail!(trf!(
+            "Mihomo 请求失败 (HTTP {status})",
+            "Mihomo request failed (HTTP {status})"
+        )),
     }
 }
 
@@ -86,9 +101,15 @@ fn tun_diagnostic(line: &str) -> Option<&'static str> {
             "权限",
             "需要提升",
         ]) {
-            "TUN 权限不足，请确认当前账号的管理员权限和虚拟网卡策略"
+            tr!(
+                "TUN 权限不足，请确认当前账号的管理员权限和虚拟网卡策略",
+                "Insufficient TUN permissions. Check your administrator privileges and network adapter policies."
+            )
         } else if mentions(&["dns", "域名解析"]) {
-            "TUN 无法设置虚拟网卡 DNS，请检查 DNS 配置和系统策略"
+            tr!(
+                "TUN 无法设置虚拟网卡 DNS，请检查 DNS 配置和系统策略",
+                "Could not set DNS on the TUN adapter. Check the DNS configuration and system policies."
+            )
         } else if mentions(&[
             "route",
             "routing",
@@ -97,7 +118,10 @@ fn tun_diagnostic(line: &str) -> Option<&'static str> {
             "路由",
             "网关",
         ]) {
-            "TUN 无法配置路由，请检查默认网卡、网关及其他 VPN 的路由"
+            tr!(
+                "TUN 无法配置路由，请检查默认网卡、网关及其他 VPN 的路由",
+                "Could not configure TUN routes. Check the default adapter, gateway and other VPN routes."
+            )
         } else if mentions(&[
             "already exists",
             "already in use",
@@ -109,7 +133,10 @@ fn tun_diagnostic(line: &str) -> Option<&'static str> {
             "正在使用",
             "已被占用",
         ]) {
-            "TUN 虚拟网卡已存在或被占用，请检查其他代理或 VPN 的虚拟网卡"
+            tr!(
+                "TUN 虚拟网卡已存在或被占用，请检查其他代理或 VPN 的虚拟网卡",
+                "The TUN adapter already exists or is in use. Check adapters created by other proxies or VPNs."
+            )
         } else if mentions(&[
             "wintun",
             "driver",
@@ -118,9 +145,15 @@ fn tun_diagnostic(line: &str) -> Option<&'static str> {
             "驱动",
             "指定的模块",
         ]) {
-            "无法加载 TUN 驱动，请检查 Wintun 驱动和系统安全策略"
+            tr!(
+                "无法加载 TUN 驱动，请检查 Wintun 驱动和系统安全策略",
+                "Could not load the TUN driver. Check Wintun and your system security policies."
+            )
         } else {
-            "Mihomo 创建 TUN 虚拟网卡失败，请检查系统权限、驱动和内核日志"
+            tr!(
+                "Mihomo 创建 TUN 虚拟网卡失败，请检查系统权限、驱动和内核日志",
+                "Mihomo could not create the TUN adapter. Check system permissions, drivers and core logs."
+            )
         },
     )
 }
@@ -130,24 +163,42 @@ impl Client {
     fn address(&self) -> Result<SocketAddr> {
         ensure!(
             !self.secret.chars().any(char::is_control),
-            "控制器密钥含有无效字符"
+            tr!(
+                "控制器密钥含有无效字符",
+                "The controller secret contains invalid characters"
+            )
         );
         let endpoint = self.endpoint.trim();
         let endpoint = endpoint.strip_prefix("http://").unwrap_or(endpoint);
-        ensure!(!endpoint.contains('@'), "控制器地址不能包含登录信息");
-        let url = Url::parse(&format!("http://{endpoint}")).context("控制器地址无效")?;
+        ensure!(
+            !endpoint.contains('@'),
+            tr!(
+                "控制器地址不能包含登录信息",
+                "The controller address cannot contain login credentials"
+            )
+        );
+        let url = Url::parse(&format!("http://{endpoint}"))
+            .context(tr!("控制器地址无效", "Invalid controller address"))?;
         ensure!(
             url.path() == "/" && url.query().is_none() && url.fragment().is_none(),
-            "控制器地址只需填写本机地址与端口"
+            tr!(
+                "控制器地址只需填写本机地址与端口",
+                "Enter only the local controller address and port"
+            )
         );
         let ip = match url.host() {
             Some(Host::Ipv4(ip)) if ip.is_loopback() => IpAddr::V4(ip),
             Some(Host::Ipv6(ip)) if ip.is_loopback() => IpAddr::V6(ip),
             Some(Host::Domain("localhost")) => IpAddr::V4(Ipv4Addr::LOCALHOST),
-            _ => bail!("仅支持本机回环地址 127.0.0.1、localhost 或 [::1]"),
+            _ => bail!(tr!(
+                "仅支持本机回环地址 127.0.0.1、localhost 或 [::1]",
+                "Use a loopback address such as 127.0.0.1, localhost or [::1]"
+            )),
         };
-        let port = url.port_or_known_default().context("控制器端口无效")?;
-        ensure!(port != 0, "控制器端口无效");
+        let port = url
+            .port_or_known_default()
+            .context(tr!("控制器端口无效", "Invalid controller port"))?;
+        ensure!(port != 0, tr!("控制器端口无效", "Invalid controller port"));
         Ok(SocketAddr::new(ip, port))
     }
 
@@ -167,7 +218,7 @@ impl Client {
                 && !path.starts_with("//")
                 && !path.contains('\\')
                 && !path.chars().any(char::is_control),
-            "控制器请求路径无效"
+            tr!("控制器请求路径无效", "Invalid controller request path")
         );
         let url = format!("http://{}{path}", self.address()?);
         let mut req = agent().request(method, &url);
@@ -184,7 +235,10 @@ impl Client {
         // Do not show raw error bodies, URLs or headers. Core errors may contain secrets.
         let response = match result {
             Ok(resp) | Err(ureq::Error::Status(_, resp)) => resp,
-            Err(ureq::Error::Transport(_)) => bail!("无法连接 Mihomo，请检查内核状态与控制器端口"),
+            Err(ureq::Error::Transport(_)) => bail!(tr!(
+                "无法连接 Mihomo，请检查内核状态与控制器端口",
+                "Could not connect to Mihomo. Check the core status and controller port."
+            )),
         };
         check_status(response.status())?;
         Ok(response)
@@ -197,10 +251,13 @@ impl Client {
         if matches!(path.split('?').next(), Some("/traffic" | "/memory")) {
             let mut line = Vec::new();
             reader.take(MAX_LINE).read_until(b'\n', &mut line)?;
-            return serde_json::from_slice(&line).context("Mihomo 统计数据无效");
+            return serde_json::from_slice(&line)
+                .context(tr!("Mihomo 统计数据无效", "Invalid statistics from Mihomo"));
         }
-        serde_json::from_reader(reader.by_ref().take(32 * 1024 * 1024))
-            .context("Mihomo 返回的数据无效或超过 32 MiB")
+        serde_json::from_reader(reader.by_ref().take(32 * 1024 * 1024)).context(tr!(
+            "Mihomo 返回的数据无效或超过 32 MiB",
+            "The response from Mihomo is invalid or exceeds 32 MiB"
+        ))
     }
 
     pub fn rule_count(&self) -> Result<usize> {
@@ -244,21 +301,24 @@ impl Client {
             "/proxies/{}/delay?timeout=5000&url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204",
             segment(node)?
         );
-        self.get(&path)?["delay"].as_u64().context("未收到有效延迟")
+        self.get(&path)?["delay"].as_u64().context(tr!(
+            "未收到有效延迟",
+            "No valid latency measurement received"
+        ))
     }
 
     pub fn version(&self) -> Result<String> {
         self.get("/version")?["version"]
             .as_str()
             .map(str::to_owned)
-            .context("未收到有效内核版本")
+            .context(tr!("未收到有效内核版本", "No valid core version received"))
     }
 
     pub fn set_mode(&self, mode: &str) -> Result<()> {
         let mode = mode.to_ascii_lowercase();
         ensure!(
             matches!(mode.as_str(), "rule" | "global" | "direct"),
-            "代理模式无效"
+            tr!("代理模式无效", "Invalid proxy mode")
         );
         self.patch("/configs", json!({ "mode": mode }))
     }
@@ -269,9 +329,18 @@ impl Client {
 
     #[cfg(any(test, unix))]
     pub fn prepare_tun(&self, payload: &str) -> Result<()> {
-        ensure!(!payload.trim().is_empty(), "临时 TUN 配置不能为空");
+        ensure!(
+            !payload.trim().is_empty(),
+            tr!(
+                "临时 TUN 配置不能为空",
+                "The temporary TUN configuration cannot be empty"
+            )
+        );
         self.put("/configs?force=true", json!({ "payload": payload }))
-            .context("无法载入临时 TUN 配置，请检查 DNS 和路由设置")
+            .context(tr!(
+                "无法载入临时 TUN 配置，请检查 DNS 和路由设置",
+                "Could not load the temporary TUN configuration. Check DNS and routing settings."
+            ))
     }
 
     pub fn enable_tun_checked(&self) -> Result<()> {
@@ -288,7 +357,10 @@ impl Client {
             Some(Duration::from_secs(20)),
         )?;
         // ReCreateTun can fail and still return 204. Require positive evidence.
-        let actual = self.get("/configs").context("未能读取内核的 TUN 状态")?;
+        let actual = self.get("/configs").context(tr!(
+            "未能读取内核的 TUN 状态",
+            "Could not read the core's TUN status"
+        ))?;
         if actual["tun"]["enable"].as_bool() == Some(true) {
             return Ok(());
         }
@@ -307,15 +379,27 @@ impl Client {
         );
         bail!(
             "{}",
-            diagnostic.unwrap_or("内核未开启 TUN，请检查管理员权限、虚拟网卡及内核日志")
+            diagnostic.unwrap_or(tr!("内核未开启 TUN，请检查管理员权限、虚拟网卡及内核日志", "The core did not enable TUN. Check administrator privileges, the virtual adapter and core logs."))
         )
     }
 
     pub fn reload(&self, path: &Path) -> Result<()> {
-        ensure!(path.is_absolute(), "请使用配置文件的绝对路径");
-        let path = path.to_str().context("配置路径不是有效的 UTF-8")?;
+        ensure!(
+            path.is_absolute(),
+            tr!(
+                "请使用配置文件的绝对路径",
+                "Use an absolute path to the configuration file"
+            )
+        );
+        let path = path.to_str().context(tr!(
+            "配置路径不是有效的 UTF-8",
+            "The configuration path is not valid UTF-8"
+        ))?;
         self.put("/configs?force=true", json!({ "path": path }))
-            .context("无法重载，请检查配置内容及内核允许的路径")
+            .context(tr!(
+                "无法重载，请检查配置内容及内核允许的路径",
+                "Reload failed. Check the configuration and the paths the core can access."
+            ))
     }
 
     pub fn stream_logs(&self, stop: &AtomicBool, mut on_line: impl FnMut(String)) -> Result<()> {
@@ -334,8 +418,10 @@ impl Client {
 
     fn open_log_stream(&self) -> Result<TcpStream> {
         let addr = self.address()?;
-        let mut socket = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
-            .context("无法连接 Mihomo 日志接口")?;
+        let mut socket = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).context(tr!(
+            "无法连接 Mihomo 日志接口",
+            "Could not connect to the Mihomo log stream"
+        ))?;
         socket.set_write_timeout(Some(CONNECT_TIMEOUT))?;
         socket.set_read_timeout(Some(Duration::from_millis(500)))?;
         // Go may hold even the headers until the first log. Poll the same socket
@@ -363,7 +449,10 @@ impl Client {
         let mut in_body = false;
         while !stop() {
             let remaining = MAX_LINE - line.len() as u64;
-            ensure!(remaining > 0, "日志单行超过大小限制");
+            ensure!(
+                remaining > 0,
+                tr!("日志单行超过大小限制", "A log line exceeds the size limit")
+            );
             match reader.by_ref().take(remaining).read_until(b'\n', &mut line) {
                 Ok(0) => break,
                 Err(e)
@@ -377,12 +466,21 @@ impl Client {
                 Err(e) => return Err(e.into()),
                 Ok(_) => {}
             }
-            ensure!(line.ends_with(b"\n"), "日志行过长或连接中断");
+            ensure!(
+                line.ends_with(b"\n"),
+                tr!(
+                    "日志行过长或连接中断",
+                    "Log line too long or connection interrupted"
+                )
+            );
             if !status_seen {
                 let status = std::str::from_utf8(&line)?
                     .split_whitespace()
                     .nth(1)
-                    .context("日志接口未返回 HTTP 状态")?
+                    .context(tr!(
+                        "日志接口未返回 HTTP 状态",
+                        "The log endpoint returned no HTTP status"
+                    ))?
                     .parse::<u16>()?;
                 check_status(status)?;
                 status_seen = true;

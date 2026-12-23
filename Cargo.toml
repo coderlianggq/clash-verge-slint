@@ -1,6 +1,6 @@
 [package]
 name = "verge-slint"
-version = "0.1.0"
+version = "0.1.1"
 description = "Clash Verge Slint"
 repository = "https://github.com/coderlianggq/clash-verge-slint"
 edition = "2024"
@@ -21,6 +21,7 @@ unsafe_op_in_unsafe_fn = "warn"
 [dependencies]
 slint = {version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "system-tray", "unstable-winit-030"] }
 anyhow = "1"
+sys-locale = "0.3.2"
 chrono = {version = "0.4", default-features=false,features=["clock"]}
 serde = {version="1", features=["derive"]}
 serde_json = "1"

@@ -21,7 +21,10 @@ use windows_sys::Win32::{Foundation::*, System::Threading::*};
 
 fn open() -> Result<Service> {
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
-        .context("无法访问 Windows 服务管理器")?;
+        .context(tr!(
+            "无法访问 Windows 服务管理器",
+            "Could not access the Windows Service Control Manager"
+        ))?;
     let service = manager
         .open_service(
             ipc::WINDOWS_SERVICE_NAME,
@@ -29,27 +32,33 @@ fn open() -> Result<Service> {
         )
         .map_err(|e| match &e {
             windows_service::Error::Winapi(x) if x.raw_os_error() == Some(5) => {
-                anyhow::anyhow!("此账号没有 TUN 服务启动权限，请用当前管理员账号重新运行安装包")
+                anyhow::anyhow!(tr!("此账号没有 TUN 服务启动权限，请用当前管理员账号重新运行安装包", "This account cannot start the TUN service. Run the installer again using your current administrator account."))
             }
             windows_service::Error::Winapi(x) if x.raw_os_error() == Some(1060) => {
-                anyhow::anyhow!("TUN 服务未安装，请重新运行安装包并同意安装服务")
+                anyhow::anyhow!(tr!("TUN 服务未安装，请重新运行安装包并同意安装服务", "The TUN service is missing. Run the installer again and approve the service installation."))
             }
-            _ => anyhow::anyhow!("无法查询 TUN 服务（{e}）"),
+            _ => anyhow::anyhow!(trf!("无法查询 TUN 服务（{e}）", "Could not query the TUN service ({e})")),
         })?;
     ensure!(
         service.query_config()?.start_type == ServiceStartType::OnDemand,
-        "TUN 服务启动类型不正确，请重新运行安装程序修复"
+        tr!(
+            "TUN 服务启动类型不正确，请重新运行安装程序修复",
+            "The TUN service has the wrong startup type. Run the installer again to repair it."
+        )
     );
     Ok(service)
 }
 
 pub fn status() -> String {
     match open().and_then(|s| Ok(s.query_status()?.current_state)) {
-        Ok(ServiceState::Stopped) => "按需服务 · 已停止",
-        Ok(ServiceState::Running) => "按需服务 · 运行中",
-        Ok(ServiceState::StartPending) => "按需服务 · 正在启动",
-        Ok(ServiceState::StopPending) => "按需服务 · 正在停止",
-        _ => "服务不可用 · 普通模式",
+        Ok(ServiceState::Stopped) => tr!("按需服务 · 已停止", "On demand · Stopped"),
+        Ok(ServiceState::Running) => tr!("按需服务 · 运行中", "On demand · Running"),
+        Ok(ServiceState::StartPending) => tr!("按需服务 · 正在启动", "On demand · Starting"),
+        Ok(ServiceState::StopPending) => tr!("按需服务 · 正在停止", "On demand · Stopping"),
+        _ => tr!(
+            "服务不可用 · 普通模式",
+            "Service unavailable · Standard mode"
+        ),
     }
     .into()
 }
@@ -73,7 +82,7 @@ fn new_event(key: &str, part: &str) -> Result<OwnedHandle> {
         }
         let duplicate = GetLastError() == ERROR_ALREADY_EXISTS;
         let event = OwnedHandle::from_raw_handle(raw);
-        ensure!(!duplicate, "TUN 会话冲突");
+        ensure!(!duplicate, tr!("TUN 会话冲突", "Conflicting TUN sessions"));
         Ok(event)
     }
 }
@@ -87,8 +96,12 @@ fn signal(h: &OwnedHandle) -> Result<()> {
 // Keep services independent of the user's writable directory. Hand the
 // upstream service a manifest of only validated, profile-owned input files.
 fn bundle(dir: &Path, binary: &Path, yaml: &str) -> Result<ipc::RuntimeBundle> {
-    let cfg: serde_yaml::Value =
-        serde_yaml::from_str(yaml).map_err(|_| anyhow::anyhow!("无法读取运行配置"))?;
+    let cfg: serde_yaml::Value = serde_yaml::from_str(yaml).map_err(|_| {
+        anyhow::anyhow!(tr!(
+            "无法读取运行配置",
+            "Could not read the active configuration"
+        ))
+    })?;
     let mut assets = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut add = |relative: &str| -> Result<()> {
@@ -102,20 +115,26 @@ fn bundle(dir: &Path, binary: &Path, yaml: &str) -> Result<ipc::RuntimeBundle> {
                 && destination
                     .split('/')
                     .all(|s| !s.is_empty() && s != ".." && s != "."),
-            "不安全的本地资源路径"
+            tr!("不安全的本地资源路径", "Unsafe local resource path")
         );
         let root = dir.canonicalize()?;
         let file = dir
             .join(relative)
             .canonicalize()
-            .context("本地规则文件不存在")?;
+            .context(tr!("本地规则文件不存在", "Local rule file not found"))?;
         ensure!(
             file.starts_with(&root) && file.is_file(),
-            "本地资源必须位于应用数据目录内"
+            tr!(
+                "本地资源必须位于应用数据目录内",
+                "Local resources must be inside the app data folder"
+            )
         );
         if seen.insert(destination.to_lowercase()) {
             assets.push(ipc::RuntimeAsset {
-                source: file.to_str().context("本地资源路径无效")?.into(),
+                source: file
+                    .to_str()
+                    .context(tr!("本地资源路径无效", "Invalid local resource path"))?
+                    .into(),
                 destination,
             });
         }
@@ -127,7 +146,10 @@ fn bundle(dir: &Path, binary: &Path, yaml: &str) -> Result<ipc::RuntimeBundle> {
                 .values()
                 .filter(|v| v["type"].as_str() == Some("file"))
             {
-                add(v["path"].as_str().context("本地资源缺少路径")?)?;
+                add(v["path"].as_str().context(tr!(
+                    "本地资源缺少路径",
+                    "A local resource is missing its path"
+                ))?)?;
             }
         }
     }
@@ -140,7 +162,10 @@ fn bundle(dir: &Path, binary: &Path, yaml: &str) -> Result<ipc::RuntimeBundle> {
         yaml: yaml.to_owned(),
         assets,
         remote_providers: vec![],
-        core_path: binary.to_str().context("随附内核路径无效")?.into(),
+        core_path: binary
+            .to_str()
+            .context(tr!("随附内核路径无效", "Invalid bundled core path"))?
+            .into(),
     })
 }
 
@@ -157,10 +182,13 @@ impl Broker {
     pub fn authorize(dir: &Path) -> Result<Self> {
         ensure!(
             dir == dirs::data_local_dir()
-                .context("未找到应用目录")?
+                .context(tr!("未找到应用目录", "App folder not found"))?
                 .join("io.vergeslint.desktop")
                 && std::env::var_os("VERGE_MIHOMO").is_none(),
-            "按需服务仅支持随附内核及默认配置目录"
+            tr!(
+                "按需服务仅支持随附内核及默认配置目录",
+                "The on-demand service requires the bundled core and the default configuration folder"
+            )
         );
         let (_, file) = trusted_core::verified()?;
         let credentials = owner_identity::credentials(dir)?;
@@ -170,7 +198,10 @@ impl Broker {
         let service = open()?;
         ensure!(
             service.query_status()?.current_state == ServiceState::Stopped,
-            "TUN 服务正在使用或尚未停止，请稍后重试"
+            tr!(
+                "TUN 服务正在使用或尚未停止，请稍后重试",
+                "The TUN service is in use or still stopping. Try again shortly."
+            )
         );
         let key = format!("{:032x}", rand::random::<u128>());
         let signals = Signals {
@@ -181,7 +212,10 @@ impl Broker {
         let pid = std::process::id().to_string();
         service
             .start(&[OsStr::new(&pid), OsStr::new(&key)])
-            .context("无法启动 Windows 按需服务，原内核继续运行")?;
+            .context(tr!(
+                "无法启动 Windows 按需服务，原内核继续运行",
+                "Could not start the Windows on-demand service. The original core is still running."
+            ))?;
         let mut broker = Self {
             service,
             signals,
@@ -200,7 +234,10 @@ impl Broker {
         while Instant::now() < until {
             let state = broker.service.query_status()?;
             if state.current_state == ServiceState::Stopped {
-                bail!("TUN 服务在就绪前退出，请重新运行安装包修复服务");
+                bail!(tr!(
+                    "TUN 服务在就绪前退出，请重新运行安装包修复服务",
+                    "The TUN service exited before it was ready. Run the installer again to repair it."
+                ));
             }
             if state.current_state == ServiceState::Running && state.process_id.is_some() {
                 broker.pid = state.process_id;
@@ -211,14 +248,20 @@ impl Broker {
                                 ipc::ProtocolVersion::current(),
                                 ipc::MIN_REQUIRED_SERVICE_REVISION
                             )),
-                        "TUN 服务版本不兼容，请重新安装"
+                        tr!(
+                            "TUN 服务版本不兼容，请重新安装",
+                            "Incompatible TUN service version. Reinstall the app."
+                        )
                     );
                     return Ok(broker);
                 }
             }
             sleep(Duration::from_millis(130));
         }
-        bail!("TUN 服务启动超时，原内核继续运行")
+        bail!(tr!(
+            "TUN 服务启动超时，原内核继续运行",
+            "The TUN service timed out during startup. The original core is still running."
+        ))
     }
     pub fn start(&mut self, dir: &Path, binary: &Path, yaml: &str) -> Result<()> {
         let req = ipc::StartClashRequest {
@@ -233,19 +276,50 @@ impl Broker {
         let reply = self
             .rt
             .block_on(ipc::start_clash(&self.credentials, &req))
-            .map_err(|_| anyhow::anyhow!("与 TUN 服务通信失败，请检查服务安装"))?;
+            .map_err(|_| {
+                anyhow::anyhow!(tr!(
+                    "与 TUN 服务通信失败，请检查服务安装",
+                    "Could not contact the TUN service. Check the service installation."
+                ))
+            })?;
         if reply.code != 0 {
             let hint = match reply.code {
-                1001 => "本地账号或文件权限验证未通过",
-                1003 => "服务内核路径未通过验证，请重新安装",
-                1004 => "请检查本地配置资源的路径与权限",
-                1007 => "服务协议版本不兼容，请重新安装",
-                _ => "请检查服务配置、端口和内核资源",
+                1001 => tr!(
+                    "本地账号或文件权限验证未通过",
+                    "Check the local account and file permissions."
+                ),
+                1003 => tr!(
+                    "服务内核路径未通过验证，请重新安装",
+                    "The service could not verify the core path. Reinstall the app."
+                ),
+                1004 => tr!(
+                    "请检查本地配置资源的路径与权限",
+                    "Check the paths and permissions of local configuration files."
+                ),
+                1007 => tr!(
+                    "服务协议版本不兼容，请重新安装",
+                    "Incompatible service protocol. Reinstall the app."
+                ),
+                _ => tr!(
+                    "请检查服务配置、端口和内核资源",
+                    "Check the service configuration, ports and core resources."
+                ),
             };
-            bail!("服务未能启动内核（{}），{hint}", reply.code);
+            bail!(trf!(
+                "服务未能启动内核（{}），{hint}",
+                "The service could not start the core ({}). {hint}",
+                reply.code
+            ));
         }
         self.session = Some(ipc::OwnerSessionProof {
-            generation: reply.data.context("服务未返回内核会话")?.session.generation,
+            generation: reply
+                .data
+                .context(tr!(
+                    "服务未返回内核会话",
+                    "The service returned no core session"
+                ))?
+                .session
+                .generation,
             token: req.proposed_session_token,
         });
         Ok(())
@@ -254,7 +328,10 @@ impl Broker {
         signal(&self.signals.arm)
     }
     pub fn mark_active(&self) -> Result<()> {
-        ensure!(self.alive(), "TUN 服务已停止");
+        ensure!(
+            self.alive(),
+            tr!("TUN 服务已停止", "The TUN service has stopped")
+        );
         signal(&self.signals.keep)
     }
     pub fn alive(&self) -> bool {
@@ -302,7 +379,10 @@ pub fn ensure_exclusive(current_core: u32) -> Result<()> {
     unsafe {
         let raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if raw == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error()).context("无法检查内核占用");
+            return Err(io::Error::last_os_error()).context(tr!(
+                "无法检查内核占用",
+                "Could not check whether the core is in use"
+            ));
         }
         let snapshot = OwnedHandle::from_raw_handle(raw);
         let mut entry = PROCESSENTRY32W {
@@ -322,16 +402,20 @@ pub fn ensure_exclusive(current_core: u32) -> Result<()> {
                     .iter()
                     .any(|x| name.eq_ignore_ascii_case(x))
                 {
-                    bail!(
-                        "其他 Clash 客户端正在运行 Mihomo，请先从其托盘退出再开启 TUN。当前代理未改动"
-                    );
+                    bail!(tr!(
+                        "其他 Clash 客户端正在运行 Mihomo，请先从其托盘退出再开启 TUN。当前代理未改动",
+                        "Another Clash client is running Mihomo. Quit it from the system tray before enabling TUN. Your current proxy is unchanged."
+                    ));
                 }
             }
             ok = Process32NextW(snapshot.as_raw_handle(), &mut entry);
         }
         ensure!(
             GetLastError() == ERROR_NO_MORE_FILES,
-            "检查内核占用失败，未开启 TUN"
+            tr!(
+                "检查内核占用失败，未开启 TUN",
+                "Could not check whether the core is in use. TUN remains off."
+            )
         );
     }
     Ok(())

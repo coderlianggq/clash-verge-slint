@@ -7,7 +7,10 @@ fn section(root: &mut Mapping, key: &str) -> Result<Mapping> {
     match root.remove(key) {
         Some(Value::Mapping(map)) => Ok(map),
         None | Some(Value::Null) => Ok(Mapping::new()),
-        _ => bail!("运行配置中的 {key} 必须是映射"),
+        _ => bail!(trf!(
+            "运行配置中的 {key} 必须是映射",
+            "The {key} field in the runtime configuration must be a mapping"
+        )),
     }
 }
 
@@ -54,8 +57,12 @@ fn enable_dns(root: &mut Mapping) -> Result<()> {
 
 pub fn prepare(runtime: &str, mode: &str) -> Result<String> {
     // Never propagate serde errors containing a line from a subscription.
-    let mut root: Mapping =
-        serde_yaml::from_str(runtime).map_err(|_| anyhow!("无法读取当前运行配置，请先重载配置"))?;
+    let mut root: Mapping = serde_yaml::from_str(runtime).map_err(|_| {
+        anyhow!(tr!(
+            "无法读取当前运行配置，请先重载配置",
+            "Could not read the active configuration. Reload the profile first."
+        ))
+    })?;
     let mode = mode.trim().to_ascii_lowercase();
     if matches!(mode.as_str(), "rule" | "direct" | "global") {
         root.insert("mode".into(), mode.into());
@@ -71,18 +78,26 @@ pub fn prepare(runtime: &str, mode: &str) -> Result<String> {
         tun.insert("dns-hijack".into(), Value::Sequence(vec!["any:53".into()]));
     }
     root.insert("tun".into(), Value::Mapping(tun));
-    serde_yaml::to_string(&root).map_err(|_| anyhow!("无法生成临时 TUN 配置"))
+    serde_yaml::to_string(&root).map_err(|_| {
+        anyhow!(tr!(
+            "无法生成临时 TUN 配置",
+            "Could not generate the temporary TUN configuration"
+        ))
+    })
 }
 
 /// Check that Mihomo staged the routing options without activating TUN.
-#[cfg(any(windows,test))]
+#[cfg(any(windows, test))]
 pub fn verify(view: &serde_json::Value) -> Result<()> {
     let tun = &view["tun"];
     if tun["enable"].as_bool() != Some(false)
         || tun["auto-route"].as_bool() != Some(true)
         || tun["auto-detect-interface"].as_bool() != Some(true)
     {
-        bail!("内核未载入预期的虚拟网卡设置，已取消开启 TUN");
+        bail!(tr!(
+            "内核未载入预期的虚拟网卡设置，已取消开启 TUN",
+            "The core did not load the expected adapter settings. TUN remains off."
+        ));
     }
     Ok(())
 }

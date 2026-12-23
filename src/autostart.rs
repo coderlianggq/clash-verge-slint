@@ -8,7 +8,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const CONFLICT: &str = "同名登录项由其他程序创建或已被修改，未覆盖或删除";
+fn login_conflict() -> &'static str {
+    tr!(
+        "同名登录项由其他程序创建或已被修改，未覆盖或删除",
+        "Another app created or changed this login item. It was left untouched."
+    )
+}
 
 // A private receipt distinguishes our own entry from an identical executable
 // registered by another installation. No startup entries are enumerated.
@@ -21,24 +26,33 @@ struct Registration {
 
 fn receipt() -> Result<PathBuf> {
     Ok(dirs::data_local_dir()
-        .context("找不到当前用户的数据目录")?
+        .context(tr!(
+            "找不到当前用户的数据目录",
+            "Could not find the current user's data folder"
+        ))?
         .join("io.vergeslint.desktop")
         .join("login-registration.json"))
 }
 
 fn read_receipt(path: &Path) -> Result<Option<Registration>> {
     match fs::symlink_metadata(path) {
-        Ok(meta) => ensure!(meta.is_file() && meta.len() < 65536, "登录项记录异常"),
+        Ok(meta) => ensure!(
+            meta.is_file() && meta.len() < 65536,
+            tr!("登录项记录异常", "Invalid login item record")
+        ),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     }
-    Ok(Some(
-        serde_json::from_slice(&fs::read(path)?).context("登录项记录损坏")?,
-    ))
+    Ok(Some(serde_json::from_slice(&fs::read(path)?).context(
+        tr!("登录项记录损坏", "The login item record is corrupted"),
+    )?))
 }
 
 fn create_new(path: &Path, contents: &[u8]) -> Result<()> {
-    fs::create_dir_all(path.parent().context("登录项目录无效")?)?;
+    fs::create_dir_all(
+        path.parent()
+            .context(tr!("登录项目录无效", "Invalid login item folder"))?,
+    )?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -46,13 +60,14 @@ fn create_new(path: &Path, contents: &[u8]) -> Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options
-        .open(path)
-        .context("无法新建登录项或同名文件已存在")?;
+    let mut file = options.open(path).context(tr!(
+        "无法新建登录项或同名文件已存在",
+        "Could not create the login item. A file with the same name may already exist."
+    ))?;
     if let Err(e) = file.write_all(contents).and_then(|_| file.sync_all()) {
         drop(file);
         let _ = fs::remove_file(path);
-        return Err(e).context("无法保存登录项");
+        return Err(e).context(tr!("无法保存登录项", "Could not save the login item"));
     }
     Ok(())
 }
@@ -70,20 +85,41 @@ pub fn set(on: bool) -> Result<()> {
     if !on {
         if let Some(record) = saved {
             platform::update(&record, Some(false))?;
-            fs::remove_file(path).context("登录项已停用，但清理本地记录失败")?;
+            fs::remove_file(path).context(tr!(
+                "登录项已停用，但清理本地记录失败",
+                "The login item is disabled, but its local record could not be removed"
+            ))?;
         }
         return Ok(());
     }
 
     let executable = std::env::current_exe()?;
-    ensure!(executable.is_absolute(), "无法确定程序的完整路径");
-    let exe = executable.to_str().context("登录路径包含无效字符")?;
-    ensure!(!exe.chars().any(char::is_control), "登录路径含有控制字符");
+    ensure!(
+        executable.is_absolute(),
+        tr!(
+            "无法确定程序的完整路径",
+            "Could not determine the full path to the app"
+        )
+    );
+    let exe = executable.to_str().context(tr!(
+        "登录路径包含无效字符",
+        "The login item path contains invalid characters"
+    ))?;
+    ensure!(
+        !exe.chars().any(char::is_control),
+        tr!(
+            "登录路径含有控制字符",
+            "The login item path contains control characters"
+        )
+    );
     if let Some(record) = saved {
         if platform::update(&record, None)? {
             ensure!(
                 record.exe == exe,
-                "程序位置已变化，请先关闭登录启动再重新开启"
+                tr!(
+                    "程序位置已变化，请先关闭登录启动再重新开启",
+                    "The app has moved. Turn launch at login off, then back on."
+                )
             );
             return Ok(());
         }
@@ -95,11 +131,17 @@ pub fn set(on: bool) -> Result<()> {
         exe: exe.into(),
         id: rand::random(),
     };
-    ensure!(!platform::update(&record, None)?, "{CONFLICT}");
+    ensure!(!platform::update(&record, None)?, login_conflict());
     create_new(&path, &serde_json::to_vec_pretty(&record)?)?;
     // Persist ownership first. If interrupted, retrying or disabling is safe.
     platform::update(&record, Some(true))?;
-    ensure!(platform::update(&record, None)?, "登录项写入后校验失败");
+    ensure!(
+        platform::update(&record, None)?,
+        tr!(
+            "登录项写入后校验失败",
+            "Could not verify the new login item"
+        )
+    );
     Ok(())
 }
 
@@ -111,11 +153,12 @@ fn update_file(path: &Path, expected: &str, change: Option<bool>) -> Result<bool
         Ok(meta) => {
             ensure!(
                 meta.is_file() && meta.len() == expected.len() as u64,
-                "{CONFLICT}"
+                login_conflict()
             );
-            ensure!(fs::read(path)? == expected.as_bytes(), "{CONFLICT}");
+            ensure!(fs::read(path)? == expected.as_bytes(), login_conflict());
             if change == Some(false) {
-                fs::remove_file(path).context("移除登录项失败")?;
+                fs::remove_file(path)
+                    .context(tr!("移除登录项失败", "Could not remove the login item"))?;
                 return Ok(false);
             }
             Ok(true)
@@ -160,7 +203,7 @@ mod platform {
 
     pub(super) fn update(record: &Registration, change: Option<bool>) -> Result<bool> {
         let path = dirs::home_dir()
-            .context("找不到用户主目录")?
+            .context(tr!("找不到用户主目录", "Could not find your home folder"))?
             .join("Library/LaunchAgents/io.vergeslint.desktop.plist");
         let expected = plist(record);
         update_file(&path, &expected, change)
@@ -197,12 +240,21 @@ mod platform {
     const ENTRY: &str = "Verge Slint";
 
     fn command(record: &Registration) -> Result<String> {
-        ensure!(!record.exe.contains('"'), "程序路径包含无效引号");
+        ensure!(
+            !record.exe.contains('"'),
+            tr!(
+                "程序路径包含无效引号",
+                "The app path contains an invalid quotation mark"
+            )
+        );
         // The marker is ignored by the app. Never invoke cmd.exe or PowerShell.
         let command = format!(r#""{}" --login={:016x}"#, record.exe, record.id);
         ensure!(
             command.encode_utf16().count() <= 260,
-            "Windows 登录启动命令过长，请将程序移动到较短的路径"
+            tr!(
+                "Windows 登录启动命令过长，请将程序移动到较短的路径",
+                "The Windows startup command is too long. Move the app to a shorter path."
+            )
         );
         Ok(command)
     }
@@ -227,17 +279,22 @@ mod platform {
         };
         match key.get_raw_value(ENTRY) {
             Ok(actual) => {
-                ensure!(actual == expected, "{CONFLICT}");
+                ensure!(actual == expected, login_conflict());
                 if change == Some(false) {
-                    key.delete_value(ENTRY).context("移除 Windows 登录项失败")?;
+                    key.delete_value(ENTRY).context(tr!(
+                        "移除 Windows 登录项失败",
+                        "Could not remove the Windows startup entry"
+                    ))?;
                     return Ok(false);
                 }
                 Ok(true)
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 if change == Some(true) {
-                    key.set_raw_value(ENTRY, &expected)
-                        .context("无法创建 Windows 登录项")?;
+                    key.set_raw_value(ENTRY, &expected).context(tr!(
+                        "无法创建 Windows 登录项",
+                        "Could not create the Windows startup entry"
+                    ))?;
                     return Ok(true);
                 }
                 Ok(false)
@@ -275,9 +332,15 @@ mod xdg {
         let exe = &record.exe;
         ensure!(
             Path::new(exe).is_absolute() && !exe.chars().any(char::is_control),
-            "登录路径无效"
+            tr!("登录路径无效", "Invalid login item path")
         );
-        ensure!(!exe.contains('='), "桌面登录项不支持包含等号的程序路径");
+        ensure!(
+            !exe.contains('='),
+            tr!(
+                "桌面登录项不支持包含等号的程序路径",
+                "Desktop startup entries cannot use app paths containing an equals sign"
+            )
+        );
         let mut escaped = String::new();
         for c in exe.chars() {
             match c {
@@ -304,14 +367,20 @@ X-Clash-Verge-Slint-Id={:016x}
     }
 
     fn update_in(config: &Path, record: &Registration, change: Option<bool>) -> Result<bool> {
-        ensure!(config.is_absolute(), "登录项目录无效");
+        ensure!(
+            config.is_absolute(),
+            tr!("登录项目录无效", "Invalid login item folder")
+        );
         let path = config.join("autostart/clash-verge-slint.desktop");
         update_file(&path, &desktop_entry(record)?, change)
     }
 
     #[cfg(target_os = "linux")]
     pub(super) fn update(record: &Registration, change: Option<bool>) -> Result<bool> {
-        let config = dirs::config_dir().context("找不到当前用户的配置目录")?;
+        let config = dirs::config_dir().context(tr!(
+            "找不到当前用户的配置目录",
+            "Could not find the current user's settings folder"
+        ))?;
         update_in(&config, record, change)
     }
 
@@ -378,6 +447,9 @@ X-Clash-Verge-Slint-Id={:016x}
 mod platform {
     use super::*;
     pub(super) fn update(_: &Registration, _: Option<bool>) -> Result<bool> {
-        anyhow::bail!("当前平台不支持登录启动")
+        anyhow::bail!(tr!(
+            "当前平台不支持登录启动",
+            "Launch at login is unavailable on this platform"
+        ))
     }
 }

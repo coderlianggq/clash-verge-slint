@@ -16,8 +16,15 @@ const START_TIMEOUT: Duration = Duration::from_secs(20);
 
 fn executable() -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("VERGE_MIHOMO") {
-        let path = std::path::absolute(path).context("VERGE_MIHOMO 路径无效")?;
-        ensure!(path.is_file(), "VERGE_MIHOMO 指定的内核文件不存在");
+        let path = std::path::absolute(path)
+            .context(tr!("VERGE_MIHOMO 路径无效", "Invalid VERGE_MIHOMO path"))?;
+        ensure!(
+            path.is_file(),
+            tr!(
+                "VERGE_MIHOMO 指定的内核文件不存在",
+                "The core specified by VERGE_MIHOMO does not exist"
+            )
+        );
         return Ok(path);
     }
     let name = if cfg!(windows) {
@@ -36,20 +43,38 @@ fn executable() -> Result<PathBuf> {
             return Ok(installed);
         }
     }
-    bail!("未找到内核，请将 {name} 放在程序同目录，或指定 VERGE_MIHOMO")
+    bail!(trf!(
+        "未找到内核，请将 {name} 放在程序同目录，或指定 VERGE_MIHOMO",
+        "Core not found. Place {name} next to the app executable or set VERGE_MIHOMO."
+    ))
 }
 
 fn check_ports(port: u16, controller: u16) -> Result<()> {
     ensure!(
         port > 0 && controller > 0 && port != controller,
-        "代理端口与控制端口必须有效且不同"
+        tr!(
+            "代理端口与控制端口必须有效且不同",
+            "Use valid, distinct proxy and controller ports"
+        )
     );
-    let _mixed = TcpListener::bind((LOOPBACK, port))
-        .with_context(|| format!("本机 TCP 代理端口 {port} 不可用，请检查是否已被占用"))?;
-    let _udp = UdpSocket::bind((LOOPBACK, port))
-        .with_context(|| format!("本机 UDP 代理端口 {port} 不可用，请检查是否已被占用"))?;
-    let _ctl = TcpListener::bind((LOOPBACK, controller))
-        .with_context(|| format!("本机控制端口 {controller} 不可用，请检查是否已被占用"))?;
+    let _mixed = TcpListener::bind((LOOPBACK, port)).with_context(|| {
+        trf!(
+            "本机 TCP 代理端口 {port} 不可用，请检查是否已被占用",
+            "Local TCP proxy port {port} is unavailable. Check whether it is in use."
+        )
+    })?;
+    let _udp = UdpSocket::bind((LOOPBACK, port)).with_context(|| {
+        trf!(
+            "本机 UDP 代理端口 {port} 不可用，请检查是否已被占用",
+            "Local UDP proxy port {port} is unavailable. Check whether it is in use."
+        )
+    })?;
+    let _ctl = TcpListener::bind((LOOPBACK, controller)).with_context(|| {
+        trf!(
+            "本机控制端口 {controller} 不可用，请检查是否已被占用",
+            "Local controller port {controller} is unavailable. Check whether it is in use."
+        )
+    })?;
     Ok(())
 }
 
@@ -133,7 +158,11 @@ impl ManagedChild {
             use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
             cmd.creation_flags(CREATE_NO_WINDOW);
             // Keep loader searches away from writable subscription directories.
-            cmd.current_dir(binary.parent().context("内核路径无效")?);
+            cmd.current_dir(
+                binary
+                    .parent()
+                    .context(tr!("内核路径无效", "Invalid core path"))?,
+            );
             for key in ["VERGE_MIHOMO", "VERGE_DATA_DIR", "GODEBUG", "GOTRACEBACK"] {
                 cmd.env_remove(key);
             }
@@ -141,7 +170,10 @@ impl ManagedChild {
         #[cfg(unix)]
         if let Some(fd) = _tun_fd {
             use std::os::unix::process::CommandExt;
-            ensure!(fd >= 3, "无效的 TUN 描述符");
+            ensure!(
+                fd >= 3,
+                tr!("无效的 TUN 描述符", "Invalid TUN file descriptor")
+            );
             // SAFETY: only async-signal-safe calls after fork. The broker
             // owns the descriptor until spawn returns. Do not expose it to
             // unrelated subprocesses of the desktop.
@@ -158,16 +190,20 @@ impl ManagedChild {
                 });
             }
         }
-        let child = cmd
-            .spawn()
-            .context("无法启动 Mihomo，请检查内核版本与执行权限")?;
+        let child = cmd.spawn().context(tr!(
+            "无法启动 Mihomo，请检查内核版本与执行权限",
+            "Could not start Mihomo. Check the core version and execute permissions."
+        ))?;
         #[cfg(windows)]
         {
             let mut managed = Self { child, _job: None };
             match assign_job(&managed.child) {
                 Ok(job) => managed._job = Some(job),
                 Err(err) if managed.child.try_wait()?.is_none() => {
-                    return Err(err).context("无法将内核加入 Windows 作业对象");
+                    return Err(err).context(tr!(
+                        "无法将内核加入 Windows 作业对象",
+                        "Could not add the core to the Windows job object"
+                    ));
                 }
                 Err(_) => {} // A short configuration check may have already exited.
             }
@@ -184,13 +220,19 @@ impl ManagedChild {
             if let Some(status) = proc.child.try_wait()? {
                 ensure!(
                     status.success(),
-                    "Mihomo 配置校验失败（{status}），请检查规则、代理组与资源文件"
+                    trf!(
+                        "Mihomo 配置校验失败（{status}），请检查规则、代理组与资源文件",
+                        "Mihomo configuration check failed ({status}). Check the rules, proxy groups and resource files."
+                    )
                 );
                 return Ok(());
             }
             ensure!(
                 Instant::now() < until,
-                "Mihomo 配置校验超时，请检查规则和地理数据库"
+                tr!(
+                    "Mihomo 配置校验超时，请检查规则和地理数据库",
+                    "Mihomo configuration check timed out. Check the rules and geolocation database."
+                )
             );
             sleep(Duration::from_millis(50));
         }
@@ -200,14 +242,20 @@ impl ManagedChild {
         let until = Instant::now() + START_TIMEOUT;
         loop {
             if let Some(status) = self.child.try_wait()? {
-                bail!("Mihomo 在启动时退出（{status}），请检查配置和端口");
+                bail!(trf!(
+                    "Mihomo 在启动时退出（{status}），请检查配置和端口",
+                    "Mihomo exited during startup ({status}). Check the configuration and ports."
+                ));
             }
             if client.version().is_ok() && TcpStream::connect((LOOPBACK, port)).is_ok() {
                 return Ok(());
             }
             ensure!(
                 Instant::now() < until,
-                "Mihomo 启动超时，请检查控制端口、代理端口及规则资源"
+                tr!(
+                    "Mihomo 启动超时，请检查控制端口、代理端口及规则资源",
+                    "Mihomo startup timed out. Check the controller and proxy ports and the rule files."
+                )
             );
             sleep(Duration::from_millis(120));
         }
@@ -274,7 +322,10 @@ fn restore_selections(client: &Client, previous: &[(String, String)]) -> Result<
                 .as_array()
                 .is_some_and(|nodes| nodes.iter().any(|v| v == choice))
         {
-            client.select(name, choice).context("无法恢复已选节点")?;
+            client.select(name, choice).context(tr!(
+                "无法恢复已选节点",
+                "Could not restore the selected proxy"
+            ))?;
         }
     }
     Ok(())
@@ -318,19 +369,31 @@ impl Engine {
     }
 
     pub fn start(&mut self, id: &str, port: u16, controller: u16) -> Result<()> {
-        ensure!(!self.running(), "内核已在运行，请切换配置或先停止内核");
+        ensure!(
+            !self.running(),
+            tr!(
+                "内核已在运行，请切换配置或先停止内核",
+                "The core is already running. Switch profiles or stop the core first."
+            )
+        );
         if self.session.is_some() {
             self.stop();
         }
         let binary = executable()?;
         self.dir = std::path::absolute(&self.dir)?;
-        fs::create_dir_all(&self.dir).context("无法创建内核数据目录")?;
+        fs::create_dir_all(&self.dir).context(tr!(
+            "无法创建内核数据目录",
+            "Could not create the core data folder"
+        ))?;
         let lock = File::options()
             .write(true)
             .create(true)
             .truncate(false)
             .open(self.dir.join("mihomo.lock"))?;
-        FileExt::try_lock_exclusive(&lock).context("该目录已有托管内核运行")?;
+        FileExt::try_lock_exclusive(&lock).context(tr!(
+            "该目录已有托管内核运行",
+            "A managed core is already using this folder"
+        ))?;
         check_ports(port, controller)?;
         let client = Client {
             endpoint: format!("http://127.0.0.1:{controller}"),
@@ -375,16 +438,27 @@ impl Engine {
 
     pub fn enable_tun(&mut self, mode: &str) -> Result<()> {
         use crate::{elevation::Broker, tun_config};
-        let s = self.session.as_mut().context("请先启动内核")?;
-        ensure!(s.broker.is_none(), "TUN 已在运行");
+        let s = self
+            .session
+            .as_mut()
+            .context(tr!("请先启动内核", "Start the core first"))?;
+        ensure!(
+            s.broker.is_none(),
+            tr!("TUN 已在运行", "TUN is already running")
+        );
         let path = self.dir.join("runtime.yaml");
-        let original = fs::read_to_string(&path).context("请重新启动内核")?;
+        let original =
+            fs::read_to_string(&path).context(tr!("请重新启动内核", "Restart the core"))?;
         // Do not interrupt a working proxy on a failed service preflight.
         #[cfg(windows)]
         let _runtime = crate::trusted_core::checked_runtime(&path)?;
         #[cfg(windows)]
         crate::elevation::ensure_exclusive(
-            s.process.as_ref().context("普通内核已停止")?.child.id(),
+            s.process
+                .as_ref()
+                .context(tr!("普通内核已停止", "The standard core has stopped"))?
+                .child
+                .id(),
         )?;
         let payload = tun_config::prepare(&original, mode)?;
         #[cfg(windows)]
@@ -393,7 +467,10 @@ impl Engine {
         let broker = Broker::authorize(&payload)?;
         ensure!(
             fs::read(&path)? == original.as_bytes(),
-            "配置已变化，请重新启动内核"
+            tr!(
+                "配置已变化，请重新启动内核",
+                "The configuration has changed. Restart the core."
+            )
         );
         s.selections = manual_selections(&s.client.get("/proxies")?);
         #[cfg(windows)]
@@ -407,12 +484,18 @@ impl Engine {
             loop {
                 ensure!(
                     broker.alive(),
-                    "服务内核已退出，请检查安装文件和应用控制策略"
+                    tr!(
+                        "服务内核已退出，请检查安装文件和应用控制策略",
+                        "The TUN core exited. Check the installation files and application control policies."
+                    )
                 );
                 if s.client.version().is_ok() && TcpStream::connect((LOOPBACK, s.port)).is_ok() {
                     break;
                 }
-                ensure!(Instant::now() < until, "服务内核启动超时");
+                ensure!(
+                    Instant::now() < until,
+                    tr!("服务内核启动超时", "The TUN core timed out during startup")
+                );
                 sleep(Duration::from_millis(120));
             }
             // The service staged the temporary configuration with TUN disabled.
@@ -434,7 +517,10 @@ impl Engine {
         })();
         if let Err(err) = attempt {
             if let Err(restore) = self.end_tun(mode) {
-                bail!("{err:#}。恢复普通内核失败，{restore:#}");
+                bail!(trf!(
+                    "{err:#}。恢复普通内核失败，{restore:#}",
+                    "{err:#}. Could not restore the standard core ({restore:#})"
+                ));
             }
             return Err(err);
         }
@@ -479,19 +565,34 @@ impl Engine {
             }
             Err(e) => {
                 self.stop();
-                Err(e).context("无法恢复普通内核，请重新启动")
+                Err(e).context(tr!(
+                    "无法恢复普通内核，请重新启动",
+                    "Could not restore the standard core. Restart the app."
+                ))
             }
         }
     }
 
     pub fn reload(&self, id: &str) -> Result<()> {
-        ensure!(!self.elevated(), "切换配置前请先关闭 TUN");
-        let s = self.session.as_ref().context("内核未运行")?;
+        ensure!(
+            !self.elevated(),
+            tr!(
+                "切换配置前请先关闭 TUN",
+                "Turn off TUN before switching profiles"
+            )
+        );
+        let s = self
+            .session
+            .as_ref()
+            .context(tr!("内核未运行", "The core is not running"))?;
         let config = self.dir.join("runtime.yaml");
         let backup = self
             .dir
             .join(format!("runtime.{:032x}.bak", rand::random::<u128>()));
-        fs::rename(&config, &backup).context("无法备份当前运行配置")?;
+        fs::rename(&config, &backup).context(tr!(
+            "无法备份当前运行配置",
+            "Could not back up the active configuration"
+        ))?;
         let mut applied = false;
         let attempt = (|| -> Result<()> {
             let next = profiles::prepare(&self.dir, id, s.port, s.controller, &s.client.secret)?;
@@ -500,12 +601,15 @@ impl Engine {
             s.client.reload(&next)
         })();
         if let Err(err) = attempt {
-            fs::rename(&backup, &config).context("切换失败，无法还原原配置文件")?;
+            fs::rename(&backup, &config).context(tr!(
+                "切换失败，无法还原原配置文件",
+                "Could not switch profiles or restore the original configuration file"
+            ))?;
             if applied {
                 // The controller can time out after accepting the new document.
                 s.client
                     .reload(&config)
-                    .context("已还原原配置文件，但内核状态未能确认")?;
+                    .context(tr!("已还原原配置文件，但内核状态未能确认", "The original configuration file was restored, but the core status could not be verified"))?;
             }
             return Err(err);
         }

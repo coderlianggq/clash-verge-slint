@@ -91,7 +91,7 @@ jobs:
           - os: windows-2025
             platform: windows-x64
             asset: Windows-x64-Setup.exe
-          - os: macos-15
+          - os: macos-26
             platform: macos-arm64
             asset: macOS-arm64.dmg
           - os: ubuntu-22.04
@@ -330,7 +330,7 @@ jobs:
             test -s "$RUNNER_TEMP/notes.md"
             notes=(--notes-file "$RUNNER_TEMP/notes.md")
           else
-            notes=(--generate-notes --notes 'Windows x64 请下载 Setup.exe，Apple Silicon 请下载 DMG，Ubuntu 和 Debian x86_64 请下载 DEB。安装包已内置 Mihomo。三端均支持按需启动 TUN。')
+            notes=(--generate-notes --notes $'Download Setup.exe for Windows x64, the DMG for Apple Silicon, or the DEB for Ubuntu and Debian x86_64. All installers include Mihomo and support on-demand TUN.\n\nWindows x64 请下载 Setup.exe，Apple Silicon 请下载 DMG，Ubuntu 和 Debian x86_64 请下载 DEB。安装包已内置 Mihomo。三端均支持按需启动 TUN。')
           fi
           gh release create "$tag" "$win" "$mac" "$linux" SHA256SUMS.txt --verify-tag \
             --title "Clash Verge Slint $tag" "${notes[@]}"

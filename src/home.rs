@@ -54,22 +54,34 @@ impl Preferences {
                 let (suggestion, url) = dashboard::normalize_site(b)?;
                 ensure!(
                     !self.sites().any(|(_, u, _)| u == url),
-                    "该地址已在网站测试列表中"
+                    tr!(
+                        "该地址已在网站测试列表中",
+                        "This site is already on the list."
+                    )
                 );
                 let name = a.trim();
                 let name = if name.is_empty() { &suggestion } else { name };
                 ensure!(
                     !name.chars().any(char::is_control) && name.chars().count() <= 96,
-                    "请使用 1 到 96 个可见字符作为网站名称"
+                    tr!(
+                        "请使用 1 到 96 个可见字符作为网站名称",
+                        "Use 1–96 visible characters for the site name."
+                    )
                 );
                 self.custom.push((name.to_owned(), url));
             }
             "site-remove" => {
                 let before = self.custom.len();
                 self.custom.retain(|(_, url)| url != a);
-                ensure!(self.custom.len() < before, "只能移除已添加的自定义网站");
+                ensure!(
+                    self.custom.len() < before,
+                    tr!(
+                        "只能移除已添加的自定义网站",
+                        "Only custom sites can be removed."
+                    )
+                );
             }
-            _ => anyhow::bail!("无效的首页设置"),
+            _ => anyhow::bail!(tr!("无效的首页设置", "Invalid dashboard setting.")),
         }
         Ok(())
     }
@@ -122,6 +134,10 @@ pub struct HomeState {
 }
 
 impl HomeState {
+    pub fn clear_localized_error(&mut self) {
+        self.error.clear();
+    }
+
     pub fn restarted(&mut self) {
         self.started = Some(Instant::now());
     }
@@ -144,7 +160,10 @@ impl HomeState {
     pub fn edit(&self, prefs: &mut Preferences, op: &str, a: &str, b: &str) -> Result<()> {
         ensure!(
             op == "ip-auto" || self.pending == 0,
-            "网站测试尚未完成，请稍后再试"
+            tr!(
+                "网站测试尚未完成，请稍后再试",
+                "Wait for website tests to finish."
+            )
         );
         prefs.change(op, a, b)
     }
@@ -225,13 +244,19 @@ impl HomeState {
         port: u16,
         tx: &Sender<Msg>,
     ) -> Result<()> {
-        ensure!(self.pending == 0, "网站测试正在进行");
+        ensure!(
+            self.pending == 0,
+            tr!("网站测试正在进行", "Website tests are running.")
+        );
         let urls = prefs
             .sites()
             .filter(|(_, url, _)| target.is_none_or(|t| t == *url))
             .map(|(_, url, _)| url.to_owned())
             .collect::<Vec<_>>();
-        ensure!(!urls.is_empty(), "网站不在测试列表中");
+        ensure!(
+            !urls.is_empty(),
+            tr!("网站不在测试列表中", "This site is not on the test list.")
+        );
         self.pending = urls.len();
         for url in &urls {
             self.results.insert(url.clone(), "测试中…".into());

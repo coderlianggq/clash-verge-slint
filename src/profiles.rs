@@ -49,8 +49,17 @@ fn store(dir: &Path) -> Result<PathBuf> {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.create(&folder).context("无法创建配置目录")?;
-    ensure!(folder.symlink_metadata()?.is_dir(), "配置目录不能是链接");
+    builder.create(&folder).context(tr!(
+        "无法创建配置目录",
+        "Could not create the profiles folder"
+    ))?;
+    ensure!(
+        folder.symlink_metadata()?.is_dir(),
+        tr!(
+            "配置目录不能是链接",
+            "The profiles folder cannot be a symbolic link"
+        )
+    );
     Ok(folder)
 }
 
@@ -65,7 +74,10 @@ fn write_private(file: &Path, data: &[u8]) -> Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    let mut out = opts.open(&temp).context("无法创建临时配置")?;
+    let mut out = opts.open(&temp).context(tr!(
+        "无法创建临时配置",
+        "Could not create the temporary profile"
+    ))?;
     let result = (|| -> std::io::Result<()> {
         out.write_all(data)?;
         out.sync_all()?;
@@ -75,21 +87,23 @@ fn write_private(file: &Path, data: &[u8]) -> Result<()> {
     if result.is_err() {
         let _ = fs::remove_file(temp);
     }
-    result.context("写入配置失败")
+    result.context(tr!("写入配置失败", "Could not write the profile"))
 }
 
 fn profile(dir: &Path, id: &str) -> Result<Profile> {
-    ensure!(valid_id(id), "配置编号无效");
+    ensure!(valid_id(id), tr!("配置编号无效", "Invalid profile ID"));
     let file = path(dir, id);
     let meta = file.with_extension("json");
-    let info = file.symlink_metadata().context("找不到对应的配置文件")?;
+    let info = file
+        .symlink_metadata()
+        .context(tr!("找不到对应的配置文件", "Profile file not found"))?;
     ensure!(
         info.is_file() && meta.symlink_metadata()?.is_file(),
-        "配置必须是普通文件"
+        tr!("配置必须是普通文件", "The profile must be a regular file")
     );
     let mut p: Profile = serde_json::from_reader(File::open(meta)?.take(65536))
-        .map_err(|_| anyhow!("配置记录损坏"))?;
-    ensure!(p.id == id, "配置编号不一致");
+        .map_err(|_| anyhow!(tr!("配置记录损坏", "The profile record is corrupted")))?;
+    ensure!(p.id == id, tr!("配置编号不一致", "Profile ID mismatch"));
     // The file's replacement time is authoritative for edits as well as network refreshes.
     p.updated = info.modified()?.duration_since(UNIX_EPOCH)?.as_secs();
     Ok(p)
@@ -119,31 +133,51 @@ fn read_bounded(reader: impl Read) -> Result<String> {
     reader
         .take(MAX_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| anyhow!("读取配置内容失败"))?;
-    ensure!(bytes.len() <= MAX_BYTES, "配置超过 4 MiB 限制");
-    String::from_utf8(bytes).map_err(|_| anyhow!("配置必须使用 UTF-8 编码"))
+        .map_err(|_| anyhow!(tr!("读取配置内容失败", "Could not read the profile")))?;
+    ensure!(
+        bytes.len() <= MAX_BYTES,
+        tr!("配置超过 4 MiB 限制", "The profile exceeds the 4 MiB limit")
+    );
+    String::from_utf8(bytes).map_err(|_| {
+        anyhow!(tr!(
+            "配置必须使用 UTF-8 编码",
+            "The profile must use UTF-8 encoding"
+        ))
+    })
 }
 
 fn parse(body: &str) -> Result<Value> {
-    ensure!(body.len() <= MAX_BYTES, "配置超过 4 MiB 限制");
+    ensure!(
+        body.len() <= MAX_BYTES,
+        tr!("配置超过 4 MiB 限制", "The profile exceeds the 4 MiB limit")
+    );
     let mut value: Value =
         serde_yaml::from_str(body.trim_start_matches('\u{feff}')).map_err(|err| {
             match err.location() {
-                Some(loc) => anyhow!("YAML 格式有误，第 {} 行第 {} 列", loc.line(), loc.column()),
-                None => anyhow!("YAML 格式有误"),
+                Some(loc) => anyhow!(trf!(
+                    "YAML 格式有误，第 {} 行第 {} 列",
+                    "Invalid YAML at line {}, column {}",
+                    loc.line(),
+                    loc.column()
+                )),
+                None => anyhow!(tr!("YAML 格式有误", "Invalid YAML")),
             }
         })?;
     value
         .apply_merge()
-        .map_err(|_| anyhow!("YAML 合并字段有误"))?;
-    let map = value
-        .as_mapping()
-        .context("需要 Clash / Mihomo YAML 配置")?;
+        .map_err(|_| anyhow!(tr!("YAML 合并字段有误", "Invalid YAML merge key")))?;
+    let map = value.as_mapping().context(tr!(
+        "需要 Clash / Mihomo YAML 配置",
+        "A Clash or Mihomo YAML profile is required"
+    ))?;
     ensure!(
         map.get("proxies").is_some_and(Value::is_sequence)
             || map.get("proxy-providers").is_some_and(Value::is_mapping)
             || map.get("rules").is_some_and(Value::is_sequence),
-        "缺少有效的 proxies、proxy-providers 或 rules"
+        tr!(
+            "缺少有效的 proxies、proxy-providers 或 rules",
+            "The profile needs a valid proxies, proxy-providers or rules section"
+        )
     );
     Ok(value)
 }
@@ -156,29 +190,44 @@ fn download(mut url: Url) -> Result<(String, String)> {
     for _ in 0..=4 {
         ensure!(
             matches!(url.scheme(), "http" | "https") && url.host().is_some(),
-            "订阅仅支持 HTTP 或 HTTPS"
+            tr!(
+                "订阅仅支持 HTTP 或 HTTPS",
+                "Subscription URLs must use HTTP or HTTPS"
+            )
         );
         let response = agent
             .get(url.as_str())
             .set("User-Agent", "clash-verge/v2.6.0 (VergeSlint)")
             .call()
             .map_err(|e| match e {
-                ureq::Error::Status(code, _) => anyhow!("订阅请求失败，HTTP {code}"),
-                _ => anyhow!("无法下载订阅，请检查网络、地址或证书"),
+                ureq::Error::Status(code, _) => anyhow!(trf!("订阅请求失败，HTTP {code}", "Subscription request failed (HTTP {code})")),
+                _ => anyhow!(tr!("无法下载订阅，请检查网络、地址或证书", "Could not download the subscription. Check your connection, the URL and the certificate.")),
             })?;
         if matches!(response.status(), 301 | 302 | 303 | 307 | 308) {
             let target = response
                 .header("Location")
                 .and_then(|loc| url.join(loc).ok())
-                .context("订阅重定向地址无效")?;
+                .context(tr!(
+                    "订阅重定向地址无效",
+                    "Invalid subscription redirect URL"
+                ))?;
             ensure!(
                 url.scheme() != "https" || target.scheme() == "https",
-                "已阻止订阅从 HTTPS 降级到 HTTP"
+                tr!(
+                    "已阻止订阅从 HTTPS 降级到 HTTP",
+                    "Blocked a subscription redirect from HTTPS to HTTP"
+                )
             );
             url = target;
             continue;
         }
-        ensure!(response.status() == 200, "订阅返回了非正常状态");
+        ensure!(
+            response.status() == 200,
+            tr!(
+                "订阅返回了非正常状态",
+                "The subscription server returned an unexpected status"
+            )
+        );
         let mut headers = http::HeaderMap::new();
         for key in [
             "content-disposition",
@@ -191,15 +240,19 @@ fn download(mut url: Url) -> Result<(String, String)> {
         }
         let body = read_bounded(response.into_reader())?;
         let doc = decode_subscription(&url, &headers, &body)
-            .map_err(|_| anyhow!("订阅不是 Clash YAML，请检查链接或选择 Clash / Mihomo 格式"))?;
+            .map_err(|_| anyhow!(tr!("订阅不是 Clash YAML，请检查链接或选择 Clash / Mihomo 格式", "Expected a Clash YAML subscription. Check the URL or select the Clash or Mihomo format.")))?;
         // The URL basename is often an API token. Only display an explicit server name.
         let name = doc
             .filename
             .filter(|_| headers.contains_key("content-disposition"))
-            .unwrap_or_else(|| url.host_str().unwrap_or("订阅").to_string());
+            .unwrap_or_else(|| {
+                url.host_str()
+                    .unwrap_or(tr!("订阅", "Subscription"))
+                    .to_string()
+            });
         return Ok((name, body));
     }
-    bail!("订阅重定向次数过多")
+    bail!(tr!("订阅重定向次数过多", "Too many subscription redirects"))
 }
 
 // Returns the source to remember, a display name and the original UTF-8 document.
@@ -207,13 +260,18 @@ fn fetch(source: &str) -> Result<(String, String, String)> {
     let source = source.trim();
     ensure!(
         !source.is_empty() && source.len() <= 8192,
-        "请输入有效的文件路径或订阅链接"
+        tr!(
+            "请输入有效的文件路径或订阅链接",
+            "Enter a valid file path or subscription URL"
+        )
     );
     if source.contains("://") {
-        let url = Url::parse(source).map_err(|_| anyhow!("订阅链接格式不正确"))?;
+        let url = Url::parse(source)
+            .map_err(|_| anyhow!(tr!("订阅链接格式不正确", "Invalid subscription URL")))?;
         let (link, name) = if let Some(decoded) = decode_subscription_link(&url) {
             (
-                Url::parse(&decoded.url).map_err(|_| anyhow!("订阅链接格式不正确"))?,
+                Url::parse(&decoded.url)
+                    .map_err(|_| anyhow!(tr!("订阅链接格式不正确", "Invalid subscription URL")))?,
                 decoded.name.map(|v| v.into_owned()),
             )
         } else {
@@ -223,23 +281,32 @@ fn fetch(source: &str) -> Result<(String, String, String)> {
         return Ok((link.to_string(), name.unwrap_or(title), body));
     }
     let file = match source.strip_prefix("~/") {
-        Some(rest) => dirs::home_dir().context("无法获取主目录")?.join(rest),
+        Some(rest) => dirs::home_dir()
+            .context(tr!("无法获取主目录", "Could not find your home folder"))?
+            .join(rest),
         None => PathBuf::from(source),
     };
     ensure!(
         file.symlink_metadata()
-            .context("请检查配置文件路径")?
+            .context(tr!("请检查配置文件路径", "Check the profile file path"))?
             .is_file()
             && !file.parent().is_some_and(Path::is_symlink),
-        "请选择普通 YAML 文件，不能使用链接"
+        tr!(
+            "请选择普通 YAML 文件，不能使用链接",
+            "Select a regular YAML file. Symbolic links are not supported."
+        )
     );
-    let file = file.canonicalize().context("请检查配置文件路径")?;
+    let file = file
+        .canonicalize()
+        .context(tr!("请检查配置文件路径", "Check the profile file path"))?;
     let name = file
         .file_stem()
-        .context("文件名无效")?
+        .context(tr!("文件名无效", "Invalid file name"))?
         .to_string_lossy()
         .into_owned();
-    let body = read_bounded(File::open(&file).context("无法读取本地配置")?)?;
+    let body = read_bounded(
+        File::open(&file).context(tr!("无法读取本地配置", "Could not read the local profile"))?,
+    )?;
     Ok((file.to_string_lossy().into_owned(), name, body))
 }
 
@@ -251,8 +318,13 @@ pub fn import(dir: &Path, source: &str) -> Result<Profile> {
             .is_some_and(|n| n.eq_ignore_ascii_case("profiles.yaml"));
     let (source, name, body) = fetch(source)?;
     if index {
-        let doc: Value = serde_yaml::from_str(body.trim_start_matches('\u{feff}'))
-            .map_err(|_| anyhow!("profiles.yaml 格式有误"))?;
+        let doc: Value =
+            serde_yaml::from_str(body.trim_start_matches('\u{feff}')).map_err(|_| {
+                anyhow!(tr!(
+                    "profiles.yaml 格式有误",
+                    "Invalid profiles.yaml format"
+                ))
+            })?;
         if let Some(items) = doc.get("items").and_then(Value::as_sequence) {
             return import_verge_index(dir, Path::new(&source), doc["current"].as_str(), items);
         }
@@ -311,11 +383,17 @@ fn import_verge_index(
     let folder = index.with_file_name("profiles");
     ensure!(
         folder.symlink_metadata().is_ok_and(|m| m.is_dir()) && folder.canonicalize()? == folder,
-        "请保留原版 profiles.yaml 旁的 profiles 文件夹，不能使用链接"
+        tr!(
+            "请保留原版 profiles.yaml 旁的 profiles 文件夹，不能使用链接",
+            "Keep the original profiles folder next to profiles.yaml. Symbolic links are not supported."
+        )
     );
     ensure!(
         store(dir)?.canonicalize()? != folder,
-        "原版配置与本应用的数据目录必须分开"
+        tr!(
+            "原版配置与本应用的数据目录必须分开",
+            "Keep the original profiles separate from this app's data folder"
+        )
     );
     let mut sources: HashSet<String> = list(dir)?.into_iter().map(|p| p.source).collect();
     let mut files = HashSet::new();
@@ -344,7 +422,7 @@ fn import_verge_index(
             .as_str()
             .filter(|s| !s.trim().is_empty())
             .or_else(|| file.file_stem()?.to_str())
-            .unwrap_or("新配置");
+            .unwrap_or(tr!("新配置", "New profile"));
         let p = persist(dir, source, name, &body)?;
         sources.insert(p.source.clone());
         files.insert(file);
@@ -353,7 +431,10 @@ fn import_verge_index(
             selected = Some(p);
         }
     }
-    selected.context("没有可导入的新配置，可能已导入或原版配置文件缺失、无效")
+    selected.context(tr!(
+        "没有可导入的新配置，可能已导入或原版配置文件缺失、无效",
+        "No new profiles to import. They may already be imported, missing or invalid."
+    ))
 }
 
 fn persist(dir: &Path, source: String, name: &str, body: &str) -> Result<Profile> {
@@ -366,7 +447,7 @@ fn persist(dir: &Path, source: String, name: &str, body: &str) -> Result<Profile
     let p = Profile {
         id: format!("{:032x}", rand::random::<u128>()),
         name: if name.is_empty() {
-            "新配置".to_string()
+            tr!("新配置", "New profile").to_string()
         } else {
             name
         },
@@ -405,12 +486,21 @@ pub fn remove(dir: &Path, id: &str) -> Result<()> {
     let file = path(dir, id);
     let meta = file.with_extension("json");
     let tombstone = file.with_extension("deleting");
-    fs::rename(&meta, &tombstone).context("无法删除配置记录")?;
+    fs::rename(&meta, &tombstone).context(tr!(
+        "无法删除配置记录",
+        "Could not delete the profile record"
+    ))?;
     if let Err(err) = fs::remove_file(&file) {
-        fs::rename(&tombstone, &meta).context("无法恢复配置记录")?;
-        return Err(err).context("无法删除配置");
+        fs::rename(&tombstone, &meta).context(tr!(
+            "无法恢复配置记录",
+            "Could not restore the profile record"
+        ))?;
+        return Err(err).context(tr!("无法删除配置", "Could not delete the profile"));
     }
-    fs::remove_file(tombstone).context("无法移除配置记录")
+    fs::remove_file(tombstone).context(tr!(
+        "无法移除配置记录",
+        "Could not remove the profile record"
+    ))
 }
 
 // A downloaded provider must never overwrite profiles, user settings or runtime.yaml.
@@ -422,11 +512,10 @@ fn isolate_providers(root: &mut Mapping, dir: &Path) -> Result<()> {
         };
         for item in entries.values_mut().filter_map(Value::as_mapping_mut) {
             if item.get("type").and_then(Value::as_str) == Some("file") {
-                let path = Path::new(
-                    item.get("path")
-                        .and_then(Value::as_str)
-                        .context("本地规则集缺少路径")?,
-                );
+                let path = Path::new(item.get("path").and_then(Value::as_str).context(tr!(
+                    "本地规则集缺少路径",
+                    "A local rule set is missing its file path"
+                ))?);
                 ensure!(
                     path.components()
                         .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
@@ -434,7 +523,10 @@ fn isolate_providers(root: &mut Mapping, dir: &Path) -> Result<()> {
                             .join(path)
                             .canonicalize()
                             .is_ok_and(|p| p.starts_with(dir)),
-                    "本地规则集需要放在本应用的数据目录中"
+                    tr!(
+                        "本地规则集需要放在本应用的数据目录中",
+                        "Place local rule sets in the app data folder"
+                    )
                 );
             } else {
                 item.remove("path");
@@ -453,14 +545,25 @@ pub fn prepare(
 ) -> Result<PathBuf> {
     ensure!(
         port != 0 && controller_port != 0 && port != controller_port,
-        "代理端口和控制端口必须有效且不同"
+        tr!(
+            "代理端口和控制端口必须有效且不同",
+            "Use valid, distinct proxy and controller ports"
+        )
     );
-    ensure!(!secret.trim().is_empty(), "本地控制密钥不能为空");
+    ensure!(
+        !secret.trim().is_empty(),
+        tr!(
+            "本地控制密钥不能为空",
+            "The local controller secret cannot be empty"
+        )
+    );
     store(dir)?;
     profile(dir, id)?;
     let body = read_bounded(File::open(path(dir, id))?)?;
     let mut config = parse(&body)?;
-    let root = config.as_mapping_mut().context("配置格式无效")?;
+    let root = config
+        .as_mapping_mut()
+        .context(tr!("配置格式无效", "Invalid profile format"))?;
 
     // Follow the control-plane ownership used by Clash Verge Rev's config renderer.
     // Additional listening services must not come from a downloaded subscription.
@@ -527,7 +630,12 @@ pub fn prepare(
     root.insert("tun".into(), Value::Mapping(tun));
     isolate_providers(root, &dir.canonicalize()?)?;
     let result = dir.join("runtime.yaml");
-    let yaml = serde_yaml::to_string(root).map_err(|_| anyhow!("无法生成运行配置"))?;
+    let yaml = serde_yaml::to_string(root).map_err(|_| {
+        anyhow!(tr!(
+            "无法生成运行配置",
+            "Could not generate the runtime configuration"
+        ))
+    })?;
     write_private(&result, yaml.as_bytes())?;
     Ok(result)
 }

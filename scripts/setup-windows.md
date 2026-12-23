@@ -1,11 +1,13 @@
 # Windows x64 安装程序
 
-Clash Verge Slint 0.1.0 使用 NSIS 3.13 的标准 x86 Unicode 引导程序，主程序、Mihomo 和三个服务组件均为 x64。安装包和卸载程序以当前用户身份运行。注册或移除虚拟网卡服务时，Windows 会单独请求一次管理员授权。
+Clash Verge Slint 0.1.1 使用 NSIS 3.13 的标准 x86 Unicode 引导程序，主程序、Mihomo 和三个服务组件均为 x64。安装包和卸载程序以当前用户身份运行。注册或移除虚拟网卡服务时，Windows 会单独请求一次管理员授权。
+
+安装向导启动时可以选择 English 或简体中文。卸载向导使用安装时保存的语言。应用本身默认跟随系统，在「设置 → Verge 设置 → 界面语言」中可以单独切换。
 
 ## 安装、升级与修复
 
 1. 先关闭系统代理和虚拟网卡，从托盘退出 Clash Verge Slint。安装位置是 `%LOCALAPPDATA%\Programs\Verge Slint`。
-2. 以当前用户身份运行 `Clash-Verge-Slint-0.1.0-Windows-x64-Setup.exe`。安装向导首页默认勾选「创建桌面快捷方式」。取消勾选会保留现有快捷方式，静默安装按默认选项执行。**请使用当前已具备管理员权限的 Windows 帐号批准 UAC。** 服务启动权限授予批准者的 SID。输入其他管理员帐号的凭据会导致当前用户无法按需启动服务。
+2. 以当前用户身份运行 `Clash-Verge-Slint-0.1.1-Windows-x64-Setup.exe`。安装向导首页默认勾选「创建桌面快捷方式」。取消勾选会保留现有快捷方式，静默安装按默认选项执行。**请使用当前已具备管理员权限的 Windows 帐号批准 UAC。** 服务启动权限授予批准者的 SID。输入其他管理员帐号的凭据会导致当前用户无法按需启动服务。
 3. 安装程序会检查当前用户有权启动 `clash_verge_service_slint`，并确认服务处于手动启动、已停止状态。服务仅在启用虚拟网卡时按需启动。安装程序不启动 Mihomo，不切换系统代理，也不调整原版 Clash Verge 的服务。
 4. 取消授权或服务安装失败时，安装程序会提示未完成并返回非零退出码。仍可从开始菜单打开 Clash Verge Slint 使用普通代理功能。需要虚拟网卡时，重新运行安装包并按第 2 步批准即可修复。
 
@@ -40,21 +42,21 @@ makensis.exe /WX .\scripts\setup-windows.nsi
 if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
 ```
 
-输出为 `dist\Clash-Verge-Slint-0.1.0-Windows-x64-Setup.exe`。请核验安装包来源和校验值后再授权。
+输出为 `dist\Clash-Verge-Slint-0.1.1-Windows-x64-Setup.exe`。请核验安装包来源和校验值后再授权。
 
 ## 使用已编译的程序
 
 `PAYLOAD` 目录下直接放置 `verge-slint.exe`、`verge-mihomo.exe`、`clash-verge-service.exe`、`clash-verge-service-install.exe` 和 `clash-verge-service-uninstall.exe`。后面三个文件必须从本项目的 `vendor/service` 构建，安装时会放入 `service\` 子目录。
 
 ```powershell
-makensis.exe /WX "/DPAYLOAD=C:\build\Clash-Verge-Slint" "/DOUTPUT=C:\build\Clash-Verge-Slint-0.1.0-Windows-x64-Setup.exe" .\scripts\setup-windows.nsi
+makensis.exe /WX "/DPAYLOAD=C:\build\Clash-Verge-Slint" "/DOUTPUT=C:\build\Clash-Verge-Slint-0.1.1-Windows-x64-Setup.exe" .\scripts\setup-windows.nsi
 ```
 
 在 macOS 或 Linux 上也可将已编译好的 Windows 程序封装成安装包。
 
 ```sh
 makensis -WX "-DPAYLOAD=$PWD/dist/Clash Verge Slint" \
-  "-DOUTPUT=$PWD/dist/Clash-Verge-Slint-0.1.0-Windows-x64-Setup.exe" \
+  "-DOUTPUT=$PWD/dist/Clash-Verge-Slint-0.1.1-Windows-x64-Setup.exe" \
   scripts/setup-windows.nsi
 ```
 

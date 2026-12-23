@@ -1,5 +1,9 @@
 //! Run with VERGE_MIHOMO=/path/to/mihomo cargo test --release --test real_mihomo -- --ignored
 //! Loopback only. No system DNS, TUN, elevation or system proxy changes.
+#[macro_use]
+#[allow(dead_code)]
+#[path = "../src/i18n.rs"]
+mod i18n;
 #[cfg(windows)]
 #[allow(dead_code)]
 #[path = "../src/elevation.rs"]

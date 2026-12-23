@@ -44,9 +44,13 @@ Clash Verge Slint 是基于 Clash Verge Rev 的独立社区项目。它保留了
 | --- | --- | --- |
 | Windows 10 及以上 · x64 | `Windows-x64-Setup.exe` 结尾 | 退出旧版后运行安装向导。默认创建桌面快捷方式。安装 TUN 服务时需要管理员授权。 |
 | macOS · Apple Silicon | `macOS-arm64.dmg` 结尾 | 打开镜像，将 Clash Verge Slint 拖入「应用程序」。 |
-| Linux · Ubuntu / Debian x86_64 | `linux-amd64.deb` 结尾 | 在下载目录运行 `sudo apt install ./Clash-Verge-Slint-0.1.0-linux-amd64.deb`。 |
+| Linux · Ubuntu / Debian x86_64 | `linux-amd64.deb` 结尾 | 在下载目录运行 `sudo apt install ./Clash-Verge-Slint-0.1.1-linux-amd64.deb`。 |
 
 下载后可使用发布页的 `SHA256SUMS.txt` 核对安装包。Linux 桌面集成及各平台的授权方式见[使用指南](./docs/guide.md)。
+
+## 界面语言
+
+默认跟随系统，中文系统显示简体中文，其他系统显示英文。在[「设置 → Verge 设置 → 界面语言」](./preview/09-language.png)选择「跟随系统」「简体中文」或「English」，主窗口和托盘菜单立即切换，重启后保留选择。订阅和节点名称保持原样。Windows 安装向导的语言可以单独选择。
 
 ## 第一次使用
 

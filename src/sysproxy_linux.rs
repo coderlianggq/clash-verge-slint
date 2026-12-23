@@ -46,7 +46,10 @@ fn gnome(desktops: &str) -> bool {
 pub(super) fn check_session(port: u16) -> Result<()> {
     ensure!(
         gnome(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()),
-        "仅支持 GNOME 桌面自动设置代理。请在当前应用中手动指定 127.0.0.1:{port}"
+        trf!(
+            "仅支持 GNOME 桌面自动设置代理。请在当前应用中手动指定 127.0.0.1:{port}",
+            "Automatic proxy setup requires GNOME. Set the proxy manually to 127.0.0.1:{port} in your app."
+        )
     );
     Ok(())
 }
@@ -101,7 +104,10 @@ impl Desktop {
         // aborts the process. Child names and key types follow GNOME's schema.
         unsafe {
             let source = g_settings_schema_source_get_default();
-            let missing = "缺少 GNOME 代理设置，请手动使用 127.0.0.1 和设置页的混合代理端口";
+            let missing = tr!(
+                "缺少 GNOME 代理设置，请手动使用 127.0.0.1 和设置页的混合代理端口",
+                "GNOME proxy settings are unavailable. Use 127.0.0.1 and the mixed port shown in Settings."
+            );
             ensure!(!source.is_null(), "{missing}");
             let schema =
                 g_settings_schema_source_lookup(source, c"org.gnome.system.proxy".as_ptr(), 1);
@@ -136,7 +142,11 @@ impl Desktop {
             let port = unsafe { g_settings_get_int(s.0, c"port".as_ptr()) };
             Ok(Server {
                 host,
-                port: s.field(c"port", u16::try_from(port).context("GNOME 代理端口无效")?),
+                port: s.field(
+                    c"port",
+                    u16::try_from(port)
+                        .context(tr!("GNOME 代理端口无效", "Invalid GNOME proxy port"))?,
+                ),
             })
         };
         let [http, https, socks, ftp] = &self.protocols;
@@ -152,7 +162,7 @@ impl Desktop {
 
     fn commit(before: &Settings, after: &Settings, backend: Option<&Object>) -> Result<()> {
         let staged = Self::open(backend)?;
-        ensure!(staged.snapshot()? == *before, "{CHANGED}");
+        ensure!(staged.snapshot()? == *before, proxy_changed());
         // Dropping an unapplied delayed backend discards all staged changes.
         staged.root.write_text(c"mode", &before.mode, &after.mode)?;
         let http = &staged.protocols[0];
@@ -174,7 +184,7 @@ impl Desktop {
             })?;
         }
         // Read independently of the delayed writes just before applying.
-        ensure!(Self::open(backend)?.snapshot()? == *before, "{CHANGED}");
+        ensure!(Self::open(backend)?.snapshot()? == *before, proxy_changed());
         unsafe {
             g_settings_apply(staged.root.0);
             g_settings_sync();
@@ -197,7 +207,13 @@ impl Object {
         // SAFETY: GIO returns an owned, NUL-terminated UTF-8 string.
         unsafe {
             let p = g_settings_get_string(self.0, key.as_ptr());
-            ensure!(!p.is_null(), "无法读取 GNOME 代理设置");
+            ensure!(
+                !p.is_null(),
+                tr!(
+                    "无法读取 GNOME 代理设置",
+                    "Could not read GNOME proxy settings"
+                )
+            );
             let value = CStr::from_ptr(p).to_owned();
             g_free(p.cast());
             Ok(self.field(key, value.into_string()?))
@@ -217,10 +233,16 @@ impl Object {
         let k = key.as_ptr();
         ensure!(
             unsafe { g_settings_is_writable(self.0, k) } != 0,
-            "GNOME 代理设置已锁定"
+            tr!("GNOME 代理设置已锁定", "GNOME proxy settings are locked")
         );
         if new.user {
-            ensure!(set(k) != 0, "GNOME 拒绝修改代理设置");
+            ensure!(
+                set(k) != 0,
+                tr!(
+                    "GNOME 拒绝修改代理设置",
+                    "GNOME denied the proxy settings change"
+                )
+            );
         } else {
             unsafe { g_settings_reset(self.0, k) };
         }
@@ -244,7 +266,10 @@ impl Settings {
         match self.mode.value.as_str() {
             "none" => return Ok(false),
             "manual" => (),
-            _ => bail!("存在自动配置或未知代理模式，无法确定代理目标"),
+            _ => bail!(tr!(
+                "存在自动配置或未知代理模式，无法确定代理目标",
+                "Automatic configuration or an unknown proxy mode prevents detection of the proxy destination"
+            )),
         }
         for p in &self.servers {
             if p.port.value == port && !p.host.value.is_empty() && local_host(&p.host.value)? {

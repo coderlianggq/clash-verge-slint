@@ -26,7 +26,13 @@ fn interface_index(name: &str) -> Result<u32> {
     let name = CString::new(name)?;
     // SAFETY: name is NUL-terminated and lives through the call.
     let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
-    ensure!(index != 0, "找不到新建的虚拟网卡");
+    ensure!(
+        index != 0,
+        tr!(
+            "找不到新建的虚拟网卡",
+            "Could not find the new virtual network adapter"
+        )
+    );
     Ok(index)
 }
 
@@ -35,7 +41,10 @@ fn device_name(raw: &[u8], prefix: &str) -> Result<String> {
     ensure!(
         name.strip_prefix(prefix)
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())),
-        "系统返回的虚拟网卡名称无效"
+        tr!(
+            "系统返回的虚拟网卡名称无效",
+            "The system returned an invalid virtual network adapter name"
+        )
     );
     Ok(name.to_owned())
 }
@@ -48,7 +57,7 @@ fn network(addr: IpAddr, prefix: u8) -> Result<String> {
     // Only add more-specific routes. Never manipulate either default route.
     ensure!(
         (1..=width).contains(&prefix) && zeros >= u32::from(width - prefix),
-        "虚拟网卡路由前缀无效"
+        tr!("虚拟网卡路由前缀无效", "Invalid TUN route prefix")
     );
     Ok(format!("{addr}/{prefix}"))
 }
@@ -58,7 +67,10 @@ impl Device {
         // Refuse a stale name, including one reused after device removal.
         ensure!(
             platform::name(&self.file)? == self.name && interface_index(&self.name)? == self.index,
-            "虚拟网卡已变化，已取消操作"
+            tr!(
+                "虚拟网卡已变化，已取消操作",
+                "The virtual network adapter changed. The operation was canceled."
+            )
         );
         // Darwin's route can report a routing-socket write failure on
         // stderr and still exit with code zero. Treat that as a failure.
@@ -76,14 +88,26 @@ impl Device {
             .stdout(Stdio::null())
             .stderr(diagnostics)
             .spawn()
-            .with_context(|| format!("无法启动 {binary}"))?;
+            .with_context(|| trf!("无法启动 {binary}", "Could not start {binary}"))?;
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    ensure!(status.success(), "{binary} 执行失败（{status}）");
+                    ensure!(
+                        status.success(),
+                        trf!(
+                            "{binary} 执行失败（{status}）",
+                            "{binary} failed ({status})"
+                        )
+                    );
                     if let Some(mut error) = child.stderr.take() {
-                        ensure!(error.read(&mut [0])? == 0, "系统未接受虚拟网卡路由");
+                        ensure!(
+                            error.read(&mut [0])? == 0,
+                            tr!(
+                                "系统未接受虚拟网卡路由",
+                                "The system rejected the TUN route"
+                            )
+                        );
                     }
                     return Ok(());
                 }
@@ -94,20 +118,23 @@ impl Device {
                     let _ = child.kill();
                     let _ = child.wait();
                     result?;
-                    bail!("{binary} 执行超时");
+                    bail!(trf!("{binary} 执行超时", "{binary} timed out"));
                 }
             }
         }
     }
 
     pub fn configure(&self, ipv6: bool) -> Result<()> {
-        platform::configure(self, ipv6).context("设置虚拟网卡地址或 MTU 失败")
+        platform::configure(self, ipv6).context(tr!(
+            "设置虚拟网卡地址或 MTU 失败",
+            "Could not set the virtual network adapter address or MTU"
+        ))
     }
 
     pub fn route(&self, cidr: IpAddr, prefix: u8) -> Result<()> {
         let dest = network(cidr, prefix)?;
         platform::route(self, &dest, cidr.is_ipv6())
-            .with_context(|| format!("无法添加虚拟网卡路由 {dest}，请检查是否已有相同路由"))
+            .with_context(|| trf!("无法添加虚拟网卡路由 {dest}，请检查是否已有相同路由", "Could not add TUN route {dest}. Check for an existing route to the same destination."))
     }
 
     /// Disable this interface even if the core still holds a duplicate.
@@ -130,10 +157,13 @@ mod platform {
             .write(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
             .open("/dev/net/tun")
-            .context("无法打开 /dev/net/tun，请检查 TUN 驱动和权限")?;
+            .context(tr!(
+                "无法打开 /dev/net/tun，请检查 TUN 驱动和权限",
+                "Could not open /dev/net/tun. Check the TUN driver and permissions."
+            ))?;
         ensure!(
             file.metadata()?.file_type().is_char_device(),
-            "TUN 设备无效"
+            tr!("TUN 设备无效", "Invalid TUN device")
         );
         // SAFETY: the native ifreq is plain C storage. Zeroing initializes
         // the trailing name bytes and the entire ioctl union.
@@ -145,7 +175,10 @@ mod platform {
             (libc::IFF_TUN | libc::IFF_NO_PI | libc::IFF_TUN_EXCL) as libc::c_short;
         // SAFETY: the kernel receives a writable native ifreq for this fd.
         if unsafe { libc::ioctl(file.as_raw_fd(), libc::TUNSETIFF, &mut request) } < 0 {
-            return Err(io::Error::last_os_error()).context("创建独立 TUN 网卡失败");
+            return Err(io::Error::last_os_error()).context(tr!(
+                "创建独立 TUN 网卡失败",
+                "Could not create a dedicated TUN adapter"
+            ));
         }
         Ok(file)
     }
@@ -154,7 +187,10 @@ mod platform {
         // SAFETY: TUNGETIFF writes an ifreq. Read only its bounded name array.
         let mut request: libc::ifreq = unsafe { std::mem::zeroed() };
         if unsafe { libc::ioctl(file.as_raw_fd(), libc::TUNGETIFF, &mut request) } < 0 {
-            return Err(io::Error::last_os_error()).context("读取 TUN 网卡名称失败");
+            return Err(io::Error::last_os_error()).context(tr!(
+                "读取 TUN 网卡名称失败",
+                "Could not read the TUN adapter name"
+            ));
         }
         device_name(&request.ifr_name.map(|b| b as u8), "vslint")
     }
@@ -163,7 +199,10 @@ mod platform {
         ["/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip"]
             .into_iter()
             .find(|path| Path::new(path).is_file())
-            .context("未找到 ip 命令，请安装 iproute2")
+            .context(tr!(
+                "未找到 ip 命令，请安装 iproute2",
+                "The ip command is missing. Install iproute2."
+            ))
     }
 
     pub(super) fn configure(dev: &Device, ipv6: bool) -> Result<()> {
@@ -229,12 +268,18 @@ mod platform {
         // every later error also closes a partially connected control socket.
         let fd = unsafe { libc::socket(libc::AF_SYSTEM, libc::SOCK_DGRAM, libc::SYSPROTO_CONTROL) };
         if fd < 0 {
-            return Err(io::Error::last_os_error()).context("无法创建 utun 控制套接字");
+            return Err(io::Error::last_os_error()).context(tr!(
+                "无法创建 utun 控制套接字",
+                "Could not create the utun control socket"
+            ));
         }
         let file = unsafe { File::from_raw_fd(fd) };
         // SAFETY: fd is live and F_SETFD takes an integer flag argument.
         if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
-            return Err(io::Error::last_os_error()).context("无法隔离 utun 文件描述符");
+            return Err(io::Error::last_os_error()).context(tr!(
+                "无法隔离 utun 文件描述符",
+                "Could not isolate the utun file descriptor"
+            ));
         }
         // SAFETY: ctl_info is an integer and a fixed-size character array.
         let mut info: libc::ctl_info = unsafe { std::mem::zeroed() };
@@ -243,7 +288,10 @@ mod platform {
         }
         // SAFETY: CTLIOCGINFO fills ctl_id in this writable ctl_info.
         if unsafe { libc::ioctl(fd, libc::CTLIOCGINFO, &mut info) } < 0 {
-            return Err(io::Error::last_os_error()).context("找不到 utun 内核控制器");
+            return Err(io::Error::last_os_error()).context(tr!(
+                "找不到 utun 内核控制器",
+                "Could not find the utun kernel control"
+            ));
         }
         let addr = libc::sockaddr_ctl {
             sc_len: size_of::<libc::sockaddr_ctl>() as u8,
@@ -256,7 +304,10 @@ mod platform {
         // SAFETY: sockaddr_ctl is the AF_SYSTEM address type, with the
         // matching byte length, and connect does not retain this pointer.
         if unsafe { libc::connect(fd, std::ptr::from_ref(&addr).cast(), addr.sc_len.into()) } < 0 {
-            return Err(io::Error::last_os_error()).context("创建独立 utun 网卡失败");
+            return Err(io::Error::last_os_error()).context(tr!(
+                "创建独立 utun 网卡失败",
+                "Could not create a dedicated utun adapter"
+            ));
         }
         Ok(file)
     }
@@ -275,7 +326,10 @@ mod platform {
             )
         } < 0
         {
-            return Err(io::Error::last_os_error()).context("读取 utun 网卡名称失败");
+            return Err(io::Error::last_os_error()).context(tr!(
+                "读取 utun 网卡名称失败",
+                "Could not read the utun adapter name"
+            ));
         }
         device_name(&buf, "utun")
     }
