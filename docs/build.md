@@ -1,6 +1,6 @@
 # 构建 Clash Verge Slint
 
-使用 Rust 1.100.1 和仓库中的锁文件。Windows 需要 x64 MSVC 工具链与 Windows SDK，macOS 需要 Apple Silicon 和 Xcode Command Line Tools。下载脚本依赖 Python 3 与 curl。构建桌面 UI 无需 Node.js 或 WebView2。
+使用 Rust 1.100.1 和仓库中的锁文件。Windows 需要 x64 MSVC 工具链与 Windows SDK，macOS 需要 Apple Silicon 和 Xcode Command Line Tools。下载脚本依赖 Python 3 与 curl。三端打包还需要 Python 3.9 或更高版本生成内置扩展。构建桌面 UI 无需 Node.js 或 WebView2。
 
 ## 编译与测试
 
@@ -52,11 +52,16 @@ $env:VERGE_MIHOMO = "$PWD\target\mihomo\verge-mihomo.exe"
 
 ## 浏览器扩展
 
-安装 Node.js 20 或更高版本和 Python 3.9 或更高版本。在仓库根目录运行以下命令，分别生成 Chromium 和 Firefox 的 ZIP 文件。安装步骤见[时区指南](./time-zones.md#时区)。
+三个打包脚本使用 `extension/package.py --bundle` 生成同一份文件清单。Windows 和 Linux 以可执行文件所在目录为基准读取 `extensions`，macOS 使用 `Contents/Resources/extensions`。开发时可以在编译后执行 `python3 extension/package.py --bundle target/release/extensions`。传入新的目标目录，避免改动其他副本。
+
+安装 Node.js 20 或更高版本和 Python 3.9 或更高版本。在仓库根目录运行以下命令，分别生成 Chromium 和 Firefox 的 ZIP 文件，再核对开发目录中的两个内置扩展。安装步骤见[时区指南](./time-zones.md#时区)。
 
 ```sh
 node --test extension/tests/*.test.mjs
 python3 extension/package.py --out dist
+bundle=$(mktemp -d)/extensions
+python3 extension/package.py --bundle "$bundle"
+python3 extension/package.py --out dist --verify-bundle "$bundle"
 ```
 
 ## 目录
@@ -69,7 +74,7 @@ python3 extension/package.py --out dist
 | `src/profiles.rs`、`crates/` | 配置、订阅与服务检测 |
 | `src/elevation.rs`、`src/tun_config.rs`、`vendor/service/` | Windows 服务、权限与 TUN 配置 |
 | `src/elevation_unix.rs`、`src/bin/verge-tun.rs`、`src/tun_device.rs`、`src/tun_ipc.rs` | macOS 和 Linux 按需授权、设备传递与路由管理 |
-| `src/zones.rs`、`src/isolated.rs`、`extension/` | 本机配对、出口时区识别、应用隔离启动与浏览器扩展 |
+| `src/browser_setup.rs`、`src/zones.rs`、`src/isolated.rs`、`extension/` | 本机配对、出口时区识别、应用隔离启动与浏览器扩展 |
 | `tests/real_mihomo.rs` | 本地回环与配置切换集成测试 |
 
 ## 自动发行
@@ -78,4 +83,4 @@ python3 extension/package.py --out dist
 2. 在 `docs/releases/vX.Y.Z.md` 添加包含 `## What's new` 和 `## 更新内容` 两个标题的双语版本说明，将更改提交到默认分支。
 3. 在该提交创建并推送 `vX.Y.Z` 标签。也可以在默认分支手动运行 [Release 工作流](../.github/workflows/release.yml)。
 
-三个平台构建完成后，工作流会生成 SHA-256 校验文件、检查标签指向的提交并发布三个安装包和两个扩展。工作流使用仓库内置的 GitHub 令牌。仅发布步骤需要写权限。
+三个平台构建完成后，工作流会核对每个安装包内置的扩展与独立 ZIP 文件内容一致，生成 SHA-256 校验文件、检查标签指向的提交并发布三个安装包和两个扩展。工作流使用仓库内置的 GitHub 令牌。仅发布步骤需要写权限。

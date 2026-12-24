@@ -14,22 +14,37 @@
 
 <p align="center">
   <a href="https://github.com/coderlianggq/clash-verge-slint/releases/latest"><strong>Download the latest release</strong></a>
+  · <a href="#highlights">Highlights</a>
   · <a href="#quick-start">Quick start</a>
   · <a href="#build-from-source">Build from source</a>
   · <a href="https://github.com/coderlianggq/clash-verge-slint/issues">Report an issue</a>
 </p>
 
-Clash Verge Slint is an independent community project based on [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev), the successor to [Clash Verge](https://github.com/zzzgydi/clash-verge). It keeps the familiar proxy groups, subscriptions and rules in a native interface that runs without WebView2. Closing the window releases the UI process while the tray and active proxy core keep running.
+## Highlights
+
+**Use your proxy’s time zone without changing the system clock.** Open **Home** to set up your browser or launch a desktop app.
+
+| From Home | What it does |
+| --- | --- |
+| [**Install browser extension**](./extension/README.md) | Chrome, Edge and Firefox extensions come with every desktop installer. Pick a browser, load the included files and pair. No extra download or extraction. |
+| [**Isolated app launch**](./docs/isolated.md) | Launch a compatible app with the exit IP time zone or your own IANA zone. Choose **System** or **English** each time. All windows in that instance share the same time zone. |
+| **System proxy and TUN** | Switch either on or off directly. Windows starts its service on demand. macOS and Linux request permission for a temporary helper. |
+
+**A lightweight native desktop.** Rust and Slint render the interface without WebView2. Closing the window ends the UI process while the tray and active Mihomo core keep running.
+
+For example, one tab can show Tokyo time and another New York time when Mihomo routes them through different verified exits. Direct or unconfirmed connections fall back to the browser default. Firefox adjusts date formatting only and needs reloading after a browser restart. [How route matching works](./docs/time-zones.md)
 
 ## Screenshots
 
-| Dashboard · Dark | Dashboard · Light |
+| Home | Install browser extension |
 | :---: | :---: |
-| [![Dashboard in dark mode](./preview/en/13-dark.png)](./preview/en/13-dark.png) | [![Dashboard in light mode](./preview/en/13-light.png)](./preview/en/13-light.png) |
-| **Proxy groups and nodes** | **Service availability** |
-| [![Proxy selection and latency](./preview/en/06-nodes.png)](./preview/en/06-nodes.png) | [![Service availability checks](./preview/en/17-services.png)](./preview/en/17-services.png) |
+| [![Time zone shortcuts on Home](./preview/en/21-home.png)](./preview/en/21-home.png) | [![Browser setup](./preview/en/22-install.png)](./preview/en/22-install.png) |
+| **Time zones and isolated apps** | **Proxy groups and nodes** |
+| [![Time zones](./preview/en/20-zones.png)](./preview/en/20-zones.png) | [![Proxy selection and latency](./preview/en/06-nodes.png)](./preview/en/06-nodes.png) |
 
-The screenshots use the [local example profile](./examples/local.yaml), which contains only direct and reject rules. Bring your own profile to connect to a proxy server.
+The screenshots use the [local example profile](./examples/local.yaml) with direct and reject rules. Bring your own profile to connect to a proxy server.
+
+Clash Verge Slint is an independent community project based on [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev), the successor to [Clash Verge](https://github.com/zzzgydi/clash-verge).
 
 ## Installation
 
@@ -39,13 +54,17 @@ Choose an installer from [GitHub Releases](https://github.com/coderlianggq/clash
 | --- | --- | --- |
 | Windows 10 or later · x64 | `Windows-x64-Setup.exe` | Choose English or Simplified Chinese in the installer. A desktop shortcut is selected by default. Approve the administrator prompt to install the on-demand TUN service. |
 | macOS · Apple Silicon | `macOS-arm64.dmg` | Open the disk image and drag Clash Verge Slint into Applications. Launch it from there. |
-| Linux · Ubuntu / Debian x86_64 | `linux-amd64.deb` | In the download directory, run `sudo apt install ./Clash-Verge-Slint-0.1.2-linux-amd64.deb`. |
+| Linux · Ubuntu / Debian x86_64 | `linux-amd64.deb` | In the download directory, run `sudo apt install ./Clash-Verge-Slint-0.1.3-linux-amd64.deb`. |
 
 If another client manages your system proxy or TUN device, turn those features off and exit that client before switching.
 
-### Browser extensions
+### Set up a browser
 
-The optional browser companion ships separately. On Windows, macOS or Linux, download the ZIP matching your desktop version and browser. Choose the filename ending in `Chromium.zip` for Chrome or Edge 125+ and `Firefox.zip` for Firefox 140+. [Extract and load the extension](./extension/README.md) before pairing.
+1. Choose **Home → Install browser extension**. Select Chrome, Edge or Firefox and click **Copy & open browser**. Paste the address into the browser if needed.
+2. Choose **Open folder and copy path**. In Chrome or Edge 125+, enable **Developer mode** and use **Load unpacked** to select the copied folder. In Firefox 140+, choose **Load Temporary Add-on** and select the copied `manifest.json` path.
+3. Open **Time zones**, enable **Browser extension**, then choose **Copy pairing code**. Paste it into the extension and select **Pair & enable**. Route browser traffic through Mihomo to start matching pages.
+
+The browser controls installation and permissions. Use the [setup guide](./extension/README.md) if you previously loaded an extension from a ZIP.
 
 ## Language
 
@@ -62,12 +81,7 @@ The app follows your system language by default. It uses Simplified Chinese for 
 
 Reopen the window from the tray or launch the application again. To stop the core and close the tray, choose **Quit** in Settings. A Linux desktop needs StatusNotifier support to show the tray icon and a polkit agent to display the TUN prompt.
 
-## Time zones in v0.1.2
-
-Open [**Time zones**](./docs/time-zones.md) with the core running. Both options leave the system time zone unchanged.
-
-- **Browser extension** — Route browser traffic through Mihomo. Enable the extension helper, choose **Copy pairing code**, paste it into the extension and select **Pair & enable**. The extension checks the main page’s active route and requests the exit time zone. It leaves browser and website languages unchanged. Early scripts may see the default or previous time zone. Firefox adjusts date formatting only. See [browser limitations](./extension/README.md#what-to-expect).
-- [**Isolated app launch**](./docs/isolated.md) — Choose **Add app**, select **Use exit IP** or enter a time zone manually, then choose **Launch**. The confirmation offers **System** (default) or **English** for this launch. The time zone applies to the whole compatible app instance. Relaunch after switching nodes. This feature does not provide a security sandbox.
+**Time zones.** The extension checks the main page’s active connection and preserves site language. Early scripts may read the default or previous time zone. [Isolated apps](./docs/isolated.md) need relaunching after changing nodes. The launcher supplies per-process settings to compatible apps and provides no security sandbox.
 
 ## Features
 
@@ -90,7 +104,7 @@ cargo test --workspace --release --locked
 
 The desktop executable is named `verge-slint`. To run the proxy, place the matching Mihomo binary alongside it as `verge-mihomo` (`verge-mihomo.exe` on Windows). The [build guide](./docs/build.md) covers core downloads, integration tests and packaging. Windows service builds are described in the [installer guide](./scripts/setup-windows.md).
 
-Pushing a matching `vX.Y.Z` tag or running the [Release workflow](./.github/workflows/release.yml) from the default branch builds and tests all three desktop installers and both browser extension ZIPs, generates SHA-256 checksums and publishes a GitHub Release.
+Pushing a matching `vX.Y.Z` tag or running the [Release workflow](./.github/workflows/release.yml) from the default branch builds and tests all three installers with both bundled extensions, checks their contents against the optional standalone ZIPs, generates SHA-256 checksums and publishes a GitHub Release.
 
 ## Credits and license
 

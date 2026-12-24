@@ -14,27 +14,37 @@
 
 <p align="center">
   <a href="https://github.com/coderlianggq/clash-verge-slint/releases/latest"><strong>下载最新版</strong></a>
+  · <a href="#功能亮点">功能亮点</a>
   · <a href="./docs/guide.md">使用指南</a>
   · <a href="./docs/build.md">从源码构建</a>
   · <a href="https://github.com/coderlianggq/clash-verge-slint/issues">反馈问题</a>
 </p>
 
-<p align="center">
-  原版 <a href="https://github.com/zzzgydi/clash-verge">Clash Verge</a>
-  · 续作 <a href="https://github.com/clash-verge-rev/clash-verge-rev">Clash Verge Rev</a>
-</p>
+## 功能亮点
 
-Clash Verge Slint 是基于 Clash Verge Rev 的独立社区项目。它保留了熟悉的代理组、订阅和规则页面，使用 Slint 原生界面，无需 WebView2。关闭窗口时，界面进程会退出，托盘和正在使用的代理内核继续运行。
+**网页按代理出口切换时区，普通应用单独选择时区，系统时区保持不变。** 两个入口都在首页顶部。
+
+| 首页入口 | 使用方式 |
+| --- | --- |
+| [**安装浏览器扩展**](./extension/README.md#简体中文) | Windows、macOS 和 Linux 安装包均内置 Chrome、Edge 和 Firefox 所需的扩展。选择浏览器，加载内置文件并配对，无需另行下载或解压。 |
+| [**应用隔离启动**](./docs/isolated.md#应用隔离启动) | 跟随出口 IP，或手动指定时区。每次启动可选「跟随系统」或「English」。同一应用实例的所有窗口共用一个时区。 |
+| **系统代理和虚拟网卡** | 点击开关直接切换。Windows 服务按需启动，macOS 和 Linux 需要时再申请系统授权并启动临时助手。 |
+
+**原生轻量界面。** Rust 和 Slint 直接绘制窗口，无需 WebView2。关闭窗口后，界面进程退出，托盘和运行中的 Mihomo 内核继续工作。
+
+例如，两个网页分别经东京和纽约节点访问时，确认出口后可以各自显示当地时间。直连或无法确认线路时恢复浏览器默认时区。Firefox 仅调整日期格式化，重启浏览器后需重新加载。[查看时区匹配原理](./docs/time-zones.md#时区)
 
 ## 界面预览
 
-| 深色 · 首页 | 浅色 · 首页 |
+| 首页快捷入口 | 安装浏览器扩展 |
 | :---: | :---: |
-| [![深色首页](./preview/13-dark.png)](./preview/13-dark.png) | [![浅色首页](./preview/13-light.png)](./preview/13-light.png) |
-| **代理组与节点** | **服务解锁测试** |
-| [![代理节点](./preview/06-nodes.png)](./preview/06-nodes.png) | [![服务测试](./preview/17-services.png)](./preview/17-services.png) |
+| [![首页](./preview/21-home.png)](./preview/21-home.png) | [![扩展安装向导](./preview/22-install.png)](./preview/22-install.png) |
+| **时区与应用隔离启动** | **代理组与节点** |
+| [![时区](./preview/20-zones.png)](./preview/20-zones.png) | [![代理节点](./preview/06-nodes.png)](./preview/06-nodes.png) |
 
-截图使用[本地示例配置](./examples/local.yaml)。示例只有直连与拒绝规则，不包含代理服务器。
+截图使用[本地示例配置](./examples/local.yaml)，仅含直连与拒绝规则。使用代理服务时请导入自己的配置。
+
+Clash Verge Slint 是基于 [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) 的独立社区项目，延续了原版 [Clash Verge](https://github.com/zzzgydi/clash-verge) 的代理组、订阅和规则管理方式。
 
 ## 下载安装
 
@@ -44,13 +54,17 @@ Clash Verge Slint 是基于 Clash Verge Rev 的独立社区项目。它保留了
 | --- | --- | --- |
 | Windows 10 及以上 · x64 | `Windows-x64-Setup.exe` 结尾 | 退出旧版后运行安装向导。默认创建桌面快捷方式。安装 TUN 服务时需要管理员授权。 |
 | macOS · Apple Silicon | `macOS-arm64.dmg` 结尾 | 打开镜像，将 Clash Verge Slint 拖入「应用程序」。 |
-| Linux · Ubuntu / Debian x86_64 | `linux-amd64.deb` 结尾 | 在下载目录运行 `sudo apt install ./Clash-Verge-Slint-0.1.2-linux-amd64.deb`。 |
+| Linux · Ubuntu / Debian x86_64 | `linux-amd64.deb` 结尾 | 在下载目录运行 `sudo apt install ./Clash-Verge-Slint-0.1.3-linux-amd64.deb`。 |
 
 下载后可使用发布页的 `SHA256SUMS.txt` 核对安装包。Linux 桌面集成及各平台的授权方式见[使用指南](./docs/guide.md)。
 
-### 浏览器扩展
+### 安装浏览器扩展
 
-浏览器扩展按浏览器类型单独打包，三端通用。请从同一版本的发布页下载 ZIP。Chrome 或 Edge 125 及以上选择以 `Chromium.zip` 结尾的文件，Firefox 140 及以上选择以 `Firefox.zip` 结尾的文件。按[扩展安装指南](./extension/README.md#简体中文)解压并加载。
+1. 在「首页 → 安装浏览器扩展」选择 Chrome、Edge 或 Firefox，点击「复制地址并打开浏览器」。若未跳转，请将复制的地址粘贴到浏览器地址栏。
+2. 点击「打开目录并复制路径」。Chrome 或 Edge 125 及以上开启「开发者模式」，用「加载已解压的扩展程序」选择已复制的目录。Firefox 140 及以上选择「临时载入附加组件」，使用复制的 `manifest.json` 路径。
+3. 打开「时区」，开启「浏览器扩展」，点击「复制配对码」。将配对码粘贴到扩展，选择「配对并开启」。让浏览器流量经过 Mihomo 即可匹配出口。
+
+扩展加载和授权由用户在浏览器中完成。已从 ZIP 加载过扩展的用户可查看[迁移说明](./extension/README.md#简体中文)。
 
 ## 界面语言
 
@@ -64,12 +78,7 @@ Clash Verge Slint 是基于 Clash Verge Rev 的独立社区项目。它保留了
 
 「系统代理」和「虚拟网卡模式」点击开关即执行，客户端不再二次确认。操作系统要求的授权仍会显示。Windows 在安装时授权，按需启动 TUN 服务。macOS 和 Linux 在开启 TUN 时申请系统授权，使用临时网卡助手。关闭 TUN 后恢复普通内核。
 
-## v0.1.2 时区功能
-
-启动内核后打开[「时区」](./docs/time-zones.md)。以下两种方式均保留系统时区。
-
-- **浏览器扩展**　让浏览器流量经过 Mihomo，开启「浏览器扩展」，点击「复制配对码」。将配对码粘贴到扩展并点击「配对并开启」。扩展按主页面的活动连接匹配代理出口时区，保留浏览器和网页语言。首屏脚本可能读到系统时区或上一个时区。Firefox 版仅调整日期格式化，详见[浏览器兼容性说明](./extension/README.md#简体中文)。
-- [**应用隔离启动**](./docs/isolated.md#应用隔离启动)　点击「添加应用」，选择「跟随出口 IP」或手动指定时区。点击「启动」后，在确认窗口为本次启动选择「跟随系统」（默认）或「English」。时区作用于整个兼容应用实例，切换节点后请重新启动应用。此功能不提供安全沙箱。
+**时区生效范围。** 扩展根据主页面的活动连接匹配出口，保留网页语言。首屏脚本可能读到系统时区或上一个时区。[应用隔离启动](./docs/isolated.md#应用隔离启动)仅对兼容应用生效，切换节点后需要重新启动应用。此功能不提供安全沙箱。
 
 ## 功能
 
@@ -90,7 +99,7 @@ cargo build --release --locked
 cargo test --workspace --release --locked
 ```
 
-运行代理功能需要随附内核。请参阅[构建指南](./docs/build.md)和 [Windows 安装器说明](./scripts/setup-windows.md)。推送与项目版本一致的 `vX.Y.Z` 标签后，[GitHub Actions](./.github/workflows/release.yml) 会构建三个平台的安装包和两个浏览器扩展 ZIP，生成校验文件并发布 Release。
+运行代理功能需要随附内核。请参阅[构建指南](./docs/build.md)和 [Windows 安装器说明](./scripts/setup-windows.md)。推送与项目版本一致的 `vX.Y.Z` 标签后，[GitHub Actions](./.github/workflows/release.yml) 会构建三个平台的安装包，逐项比对内置扩展和两个独立 ZIP 的内容，生成校验文件并发布 Release。
 
 ## 致谢与许可
 

@@ -2,7 +2,7 @@
 
 English · [简体中文](#时区)
 
-Start Mihomo, then open **Time zones** in Clash Verge Slint. Neither option changes the computer’s time zone.
+Start on **Home** or open **Time zones** in Clash Verge Slint. Neither option changes the computer’s time zone.
 
 | Goal | Choose | Scope |
 | --- | --- | --- |
@@ -13,8 +13,8 @@ Start Mihomo, then open **Time zones** in Clash Verge Slint. Neither option chan
 
 ## Set up the browser extension
 
-1. Download the [Chromium ZIP](https://github.com/coderlianggq/clash-verge-slint/releases/download/v0.1.2/Clash-Verge-Slint-0.1.2-Chromium.zip) for Chrome or Edge 125+, or the [Firefox ZIP](https://github.com/coderlianggq/clash-verge-slint/releases/download/v0.1.2/Clash-Verge-Slint-0.1.2-Firefox.zip) for Firefox 140+. Extract the file.
-2. In Chrome or Edge, open `chrome://extensions` or `edge://extensions`, enable developer mode, choose **Load unpacked** and select the extracted folder. In Firefox, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `manifest.json`. Repeat after restarting Firefox.
+1. Open **Home → Install browser extension**, choose your browser and click **Copy & open browser**. If needed, paste the copied management address into the browser. All three installers contain the files.
+2. Choose **Open folder and copy path**. In Chrome or Edge 125+, enable **Developer mode** and choose **Load unpacked**. Select the copied **Chromium** folder. In Firefox 140+, use **Load Temporary Add-on** with the copied **manifest.json** path. Repeat after restarting Firefox. See [setup and migration](../extension/README.md).
 3. Make sure browser traffic reaches this Mihomo instance. In the desktop client, enable **Time zones → Browser extension**. Choose **Copy pairing code**, paste it into the extension popup and choose **Pair & enable**.
 4. Open a site. Check the extension status and the desktop **Connections** page. If you change nodes, open a new connection to the page and use the extension’s refresh button. Existing connections may continue on the old node.
 
@@ -40,12 +40,14 @@ Programs may ignore the supplied environment or reuse an existing instance. This
 
 # 时区
 
-启动 Mihomo 后打开「时区」。浏览器扩展按主页面的实际连接匹配出口，隔离启动为整个应用实例指定一个时区。两种方式都保留电脑的系统时区。
+从首页顶部的两个快捷入口或「时区」页开始。浏览器扩展按主页面的实际连接匹配出口，隔离启动为整个应用实例指定一个时区。两种方式都保留电脑的系统时区。
+
+![安装浏览器扩展](../preview/22-install.png)
 
 ## 配对浏览器扩展
 
-1. Chrome 或 Edge 125 及以上下载 [Chromium ZIP](https://github.com/coderlianggq/clash-verge-slint/releases/download/v0.1.2/Clash-Verge-Slint-0.1.2-Chromium.zip)，Firefox 140 及以上下载 [Firefox ZIP](https://github.com/coderlianggq/clash-verge-slint/releases/download/v0.1.2/Clash-Verge-Slint-0.1.2-Firefox.zip)，下载后解压。
-2. Chrome 或 Edge 打开 `chrome://extensions` 或 `edge://extensions`，开启「开发者模式」，选择「加载已解压的扩展程序」，选中解压目录。Firefox 打开 `about:debugging#/runtime/this-firefox`，选择「临时载入附加组件」，选中 `manifest.json`。重启 Firefox 后需重新加载。
+1. 打开「首页 → 安装浏览器扩展」，选中浏览器并点击「复制地址并打开浏览器」。若未自动跳转，请在地址栏粘贴管理页地址并回车。三端安装包已内置扩展文件。
+2. 点击「打开目录并复制路径」。在 Chrome 或 Edge 125 及以上开启「开发者模式」，点「加载已解压的扩展程序」并选择已复制的 **Chromium** 目录。Firefox 140 及以上点击「临时载入附加组件」，使用已复制的 **manifest.json** 路径，重启浏览器后需重新加载。详见[安装与迁移指南](../extension/README.md#简体中文)。
 3. 确认浏览器流量经过本客户端的 Mihomo。开启「时区 → 浏览器扩展」，点击「复制配对码」，粘贴到扩展弹窗并选择「配对并开启」。
 4. 打开网站，在扩展中查看状态，在客户端「连接」页核对线路。切换节点后，旧连接可能仍走原节点，可重新连接网站并点击扩展内的刷新按钮。
 

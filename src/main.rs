@@ -4,6 +4,7 @@
 mod i18n;
 mod autostart;
 mod bridge;
+mod browser_setup;
 mod controller;
 mod dashboard;
 mod data;
@@ -85,10 +86,12 @@ fn dialog_error(message: &str) {
 }
 fn dispatch(op: SharedString, a: SharedString, b: SharedString) {
     #[cfg(feature = "qa")]
-    if matches!(
-        op.as_str(),
-        "tun-start" | "tun-stop" | "system" | "zone-launch" | "zone-launch-en"
-    ) {
+    if op.starts_with("extension-")
+        || matches!(
+            op.as_str(),
+            "tun-start" | "tun-stop" | "system" | "zone-launch" | "zone-launch-en"
+        )
+    {
         qa::record_action(op.as_str());
         return;
     }
@@ -106,6 +109,14 @@ fn dispatch(op: SharedString, a: SharedString, b: SharedString) {
             | "service"
             | "autostart"
     ) {
+        return;
+    }
+    if op.starts_with("extension-") {
+        let outcome = browser_setup::handle(op.as_str(), a.as_str());
+        with_ui(|ui| match outcome {
+            Ok(text) => ui.note(text, false),
+            Err(e) => ui.note(e.to_string(), true),
+        });
         return;
     }
     if op == "zone-add" {
@@ -174,9 +185,11 @@ fn dispatch(op: SharedString, a: SharedString, b: SharedString) {
                 "xdg-open"
             };
             let target = if op == "zone-guide" {
-                std::ffi::OsStr::new(
-                    "https://github.com/coderlianggq/clash-verge-slint/blob/v0.1.2/docs/time-zones.md",
-                )
+                std::ffi::OsStr::new(concat!(
+                    "https://github.com/coderlianggq/clash-verge-slint/blob/v",
+                    env!("CARGO_PKG_VERSION"),
+                    "/docs/time-zones.md"
+                ))
             } else {
                 ui.dir.as_os_str()
             };
@@ -228,6 +241,7 @@ impl Desktop {
             p.on_action(dispatch);
             p.set_app_version(env!("CARGO_PKG_VERSION").into());
             p.set_windows_tun(cfg!(windows));
+            p.set_mac_picker(cfg!(target_os = "macos"));
             p.window().on_close_requested(|| {
                 Timer::single_shot(Duration::ZERO, || with_ui(|ui| ui.hide()));
                 slint::CloseRequestResponse::HideWindow

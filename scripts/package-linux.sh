@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Debian/Ubuntu amd64. Requires dpkg-dev, binutils and desktop-file-utils.
+# Debian/Ubuntu amd64. Requires Python 3, dpkg-dev, binutils and desktop-file-utils.
 # No privileged install hooks. The optional TUN helper runs only on request.
 set -euo pipefail
 export LC_ALL=C
 umask 022
 fail() { printf 'Packaging failed: %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux ]] || fail 'Run on Debian or Ubuntu for amd64.'
-for tool in dpkg dpkg-deb dpkg-shlibdeps desktop-file-validate readelf; do
+for tool in python3 dpkg dpkg-deb dpkg-shlibdeps desktop-file-validate readelf; do
     command -v "$tool" >/dev/null || fail "Missing build tool: $tool"
 done
 [[ $(dpkg --print-architecture) == amd64 ]] || fail 'Expected an amd64 host.'
@@ -44,6 +44,7 @@ tree="$stage/root"
 lib="$tree/usr/lib/$pkg"
 doc="$tree/usr/share/doc/$pkg"
 mkdir -p "$tree/DEBIAN" "$tree/usr/bin" "$lib" "$doc/examples" "$stage/debian"
+python3 "$root/extension/package.py" --bundle "$lib/extensions"
 install -m 0755 "$binary" "$lib/verge-slint"
 install -m 0755 "$core" "$lib/verge-mihomo"
 # dpkg-deb --root-owner-group records root:root without setuid or file capabilities.

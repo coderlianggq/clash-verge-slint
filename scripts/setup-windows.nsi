@@ -27,7 +27,7 @@ Var DesktopOption
 !define OLD_DESKTOP_LINK "$DESKTOP\Verge Slint.lnk"
 
 !define PRODUCT "Clash Verge Slint"
-!define VERSION "0.1.2"
+!define VERSION "0.1.3"
 !define SERVICE "clash_verge_service_slint"
 !define CORE_SHA256 "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27"
 ; Preserve the local preview install path and logon key when upgrading.
@@ -353,6 +353,35 @@ FunctionEnd
 !insertmacro RemoveOwnedLink RemoveOldMenu "$SMPROGRAMS\Verge Slint\Verge Slint.lnk" "verge-slint.exe" "启动 Verge Slint"
 !insertmacro RemoveOwnedLink RemoveOldUninstall "$SMPROGRAMS\Verge Slint\卸载 Verge Slint.lnk" "Uninstall.exe" ""
 
+; Keep extraction and removal on the same explicit file list. Other files,
+; including browser-created metadata, belong to the user.
+!macro ExtensionFile action folder filename
+  !if "${action}" == "install"
+    SetOutPath "$INSTDIR\extensions\${folder}"
+    File "${PAYLOAD}\extensions\${folder}\${filename}"
+  !else
+    Delete "$INSTDIR\extensions\${folder}\${filename}"
+  !endif
+!macroend
+!macro BrowserExtension action browser script
+  !insertmacro ExtensionFile ${action} ${browser} manifest.json
+  !insertmacro ExtensionFile ${action} ${browser} ${script}
+  !insertmacro ExtensionFile ${action} ${browser} worker.js
+  !insertmacro ExtensionFile ${action} ${browser} popup.js
+  !insertmacro ExtensionFile ${action} ${browser} popup.css
+  !insertmacro ExtensionFile ${action} ${browser} popup.html
+  !insertmacro ExtensionFile ${action} ${browser} 32x32.png
+  !insertmacro ExtensionFile ${action} ${browser} 128x128.png
+  !insertmacro ExtensionFile ${action} "${browser}\_locales\en" messages.json
+  !insertmacro ExtensionFile ${action} "${browser}\_locales\zh_CN" messages.json
+  !if "${action}" == "remove"
+    RMDir "$INSTDIR\extensions\${browser}\_locales\en"
+    RMDir "$INSTDIR\extensions\${browser}\_locales\zh_CN"
+    RMDir "$INSTDIR\extensions\${browser}\_locales"
+    RMDir "$INSTDIR\extensions\${browser}"
+  !endif
+!macroend
+
 Section "Clash Verge Slint" SEC_MAIN
   !insertmacro RequireIdle "verge-slint.exe"
   !insertmacro RequireIdle "verge-mihomo.exe"
@@ -379,6 +408,11 @@ Section "Clash Verge Slint" SEC_MAIN
   File "..\preview\06-nodes.png"
   File "..\preview\13-dark.png"
   File "..\preview\17-services.png"
+  ; Store both copies of shared files so 7-Zip can verify both subtrees.
+  SetDatablockOptimize off
+  !insertmacro BrowserExtension install Chromium chromium.js
+  !insertmacro BrowserExtension install Firefox firefox.js
+  SetDatablockOptimize on
   SetOutPath "$INSTDIR"
 
   ClearErrors
@@ -542,6 +576,9 @@ Section "Uninstall"
   Delete "$INSTDIR\preview\06-nodes.png"
   Delete "$INSTDIR\preview\13-dark.png"
   Delete "$INSTDIR\preview\17-services.png"
+  !insertmacro BrowserExtension remove Chromium chromium.js
+  !insertmacro BrowserExtension remove Firefox firefox.js
+  RMDir "$INSTDIR\extensions"
   RMDir "$INSTDIR\service"
   RMDir "$INSTDIR\examples"
   RMDir "$INSTDIR\preview"

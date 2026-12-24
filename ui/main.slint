@@ -232,6 +232,92 @@ component PanelHead inherits Rectangle {
     Heading {x:62px;width:parent.width - 162px;text:root.title;}
     Rectangle {y:54px;height:1px;background:C.line;}
 }
+component ZoneEntry inherits Card {
+    in property <string> title;
+    in property <string> detail;
+    in property <string> shape;
+    in property <color> tint;
+    callback pressed();
+    accessible-role:button;accessible-label:root.title;accessible-action-default=>{root.pressed();}
+    height:76px;
+    background:hit.has-hover ? root.tint.with-alpha(C.dark ? 0.13 : 0.08) : C.card;
+    border-color:hit.has-hover ? root.tint : C.line;
+    Rectangle {x:15px;width:40px;height:40px;border-radius:11px;background:root.tint.with-alpha(0.13);
+        Glyph {width:25px;height:25px;shape:root.shape;tint:root.tint;}
+    }
+    Label {x:67px;y:15px;width:root.width - 102px;height:24px;text:root.title;font-weight:650;font-size:15px;}
+    Note {x:67px;y:40px;width:root.width - 102px;height:20px;text:root.detail;}
+    Glyph {x:parent.width - 32px;width:17px;height:17px;shape:"M9 5 L16 12 L9 19";tint:root.tint;}
+    hit:=TouchArea {mouse-cursor:pointer;clicked=>{root.pressed();}}
+}
+component InstallStep inherits Rectangle {
+    in property <string> number;
+    in property <string> title;
+    height:32px;
+    Rectangle {x:0px;width:24px;height:24px;border-radius:12px;background:C.soft;
+        Label {text:root.number;color:C.primary;font-weight:700;horizontal-alignment:center;font-size:13px;}
+    }
+    Label {x:34px;width:parent.width - 34px;text:root.title;font-weight:650;}
+}
+component ExtensionInstall inherits Card {
+    in property <bool> mac-picker;
+    in-out property <string> browser;
+    in property <string> title;
+    callback action(string);
+    callback close();
+    callback pair();
+    private property <bool> firefox:root.browser=="firefox";
+    width:620px;height:528px;
+    PanelHead {title:root.title;shape:Symbols.globe;}
+    IconAction {x:parent.width - 48px;y:11px;width:32px;height:32px;shape:Symbols.cross;
+        label:Locale.text("关闭","Close");pressed=>{root.close();}}
+    VerticalLayout {x:22px;y:60px;width:parent.width - 44px;height:parent.height - 78px;spacing:6px;
+        ChoiceRow {
+            label:Locale.text("选择浏览器","Choose your browser");
+            options:[{label:"Chrome",value:"chrome"},{label:"Edge",value:"edge"},{label:"Firefox",value:"firefox"}];
+            selected:root.browser;pick(value)=>{root.browser=value;}
+        }
+        Note {height:22px;text:Locale.text("安装包已包含扩展，无需另行下载或解压。","The extension is included with the app. No download or extraction is needed.");}
+        Rectangle {height:1px;background:C.line;}
+        InstallStep {number:"1";title:Locale.text("打开扩展管理页","Open the extensions page");}
+        HorizontalLayout {height:34px;spacing:8px;padding-left:34px;
+            Label {horizontal-stretch:1;color:C.primary;font-size:13px;
+                text:root.firefox ? "about:debugging#/runtime/this-firefox" : root.browser=="edge" ? "edge://extensions/" : "chrome://extensions/";}
+            Btn {label:Locale.text("仅复制","Copy only");pressed=>{root.action("extension-copy-url");}}
+            Btn {primary:true;label:Locale.text("复制地址并打开浏览器","Copy & open browser");pressed=>{root.action("extension-manager");}}
+        }
+        Rectangle {height:28px;
+            Label {x:34px;width:parent.width - 34px;font-size:13px;color:C.sub;
+                text:Locale.text("若管理页未打开，请将地址粘贴到浏览器地址栏并按回车键。","If the page doesn’t open, paste the URL into the address bar and press Enter.");}
+        }
+        HorizontalLayout {height:32px;spacing:10px;
+            InstallStep {number:"2";title:root.firefox ? Locale.text("临时加载扩展","Load a temporary add-on") : Locale.text("加载内置扩展","Load the bundled extension");}
+            Btn {label:Locale.text("打开目录并复制路径","Open folder and copy path");pressed=>{root.action("extension-folder");}}
+        }
+        Rectangle {height:59px;
+            Label {x:34px;width:parent.width - 34px;font-size:13px;wrap:word-wrap;color:C.sub;
+                text:(root.firefox ? Locale.text("点「临时载入附加组件」，选择 manifest.json。重启 Firefox 后需重新加载。",
+                    "Choose “Load Temporary Add-on” and select manifest.json. Repeat after each restart.") :
+                    Locale.text("开启「开发者模式」，点击「加载已解压的扩展程序」，选择 Chromium 目录。",
+                    "Enable Developer mode, click “Load unpacked” and select the Chromium folder.")) +
+                    (root.mac-picker ? Locale.text("\n在选择窗口按 Command + Shift + G，粘贴路径并回车。","\nIn the picker, press Command + Shift + G, paste the path and press Enter.") :
+                    Locale.text("\n在选择窗口中粘贴上一步复制的路径。","\nPaste the copied path into the file or folder picker."));}
+        }
+        InstallStep {number:"3";title:Locale.text("配对浏览器","Pair your browser");}
+        Rectangle {height:42px;
+            Label {x:34px;width:parent.width - 34px;font-size:13px;wrap:word-wrap;color:C.sub;
+                text:Locale.text("在「时区」页开启「浏览器扩展」，复制配对码，再将它粘贴到浏览器扩展中。",
+                    "Open Time zones, turn on Browser extension, copy the pairing code and paste it into the extension.");}
+        }
+        Rectangle {height:1px;background:C.line;}
+        HorizontalLayout {height:38px;spacing:10px;
+            Btn {label:Locale.text("安装与使用指南","Setup guide");pressed=>{root.action("zone-guide");}}
+            Rectangle {horizontal-stretch:1;}
+            Btn {label:Locale.text("关闭","Close");pressed=>{root.close();}}
+            Btn {label:Locale.text("前往时区页","Go to Time zones");primary:true;pressed=>{root.pair();}}
+        }
+    }
+}
 component InfoLine inherits Rectangle {
     in property <string> label;
     in property <string> value;
@@ -383,6 +469,7 @@ export component App inherits Window {
     in property <bool> tun;
     in property <string> app-version;
     in property <bool> windows-tun;
+    in property <bool> mac-picker;
     in property <bool> sort-delay;
     in property <[NodeLine]> lines-wide;
     in property <[NodeLine]> lines-narrow;
@@ -401,6 +488,8 @@ export component App inherits Window {
     in property <bool> zone-busy;
     in property <string> zone-status;
     in property <[Row]> zone-apps;
+    private property <string> install-label:Locale.text("安装浏览器扩展","Install browser extension");
+    private property <bool> focus-apps;
     private property <bool> manual-zone;
     private property <string> zone-input;
     private property <string> launch-zone;
@@ -425,8 +514,8 @@ export component App inherits Window {
     private property <bool> adding-site;
     private property <string> site-name;
     private property <string> site-url;
-    private property <length> home-height:116px + 142px + 190px + 292px + 278px + 4 * 12px;
-    private property <length> home-offset;
+    private property <length> home-height:76px + 116px + 142px + 190px + 292px + 278px + 5 * 12px;
+    private property <length> home-offset:0px;
     public function show-info() { root.home-offset=min(0px,root.height - 62px - 10px - 18px - root.home-height); }
     public function show-top() { root.home-offset=0px; }
     changed page => { root.reveal-ip=false; root.adding-site=false; root.show-top(); }
@@ -469,7 +558,7 @@ export component App inherits Window {
     in property <bool> testing;
     callback action(string,string,string);
     function go(tab:int) {
-        root.page=tab; root.rows=[]; root.query=""; root.notice="";
+        root.focus-apps=false; root.page=tab; root.rows=[]; root.query=""; root.notice="";
         if tab==0 { root.show-top(); }
         root.new-port=root.port; root.new-controller=root.controller;
         root.action("page",tab,"");
@@ -504,6 +593,7 @@ export component App inherits Window {
                     Label {x:47px; y:36px; width:116px; height:18px; text:"Slint"; font-size:13px; font-weight:650; color:C.primary;}
                 }
                 Nav {symbol:@image-url("../assets/itemicon/home.svg"); label:Locale.text("首  页","Home");active:root.page==0;select=>{root.go(0);}}
+                Nav {clock:true;label:Locale.text("时  区","Time zones");active:root.page==11;select=>{root.go(11);}}
                 Nav {symbol:@image-url("../assets/itemicon/proxies.svg"); label:Locale.text("代  理","Proxies");active:root.page==1 || root.page==9;select=>{root.go(1);}}
                 Nav {symbol:@image-url("../assets/itemicon/profiles.svg"); label:Locale.text("订  阅","Profiles");active:root.page==2;select=>{root.go(2);}}
                 Nav {symbol:@image-url("../assets/itemicon/connections.svg"); label:Locale.text("连  接","Connections");active:root.page==3;select=>{root.go(3);}}
@@ -511,7 +601,6 @@ export component App inherits Window {
                 Nav {symbol:@image-url("../assets/itemicon/logs.svg"); label:Locale.text("日  志","Logs");active:root.page==5;select=>{root.go(5);}}
                 Nav {symbol:@image-url("../assets/itemicon/unlock.svg"); label:Locale.text("测  试","Tests");active:root.page==6 || root.page==8;select=>{root.go(8);}}
                 Nav {symbol:@image-url("../assets/itemicon/settings.svg"); label:Locale.text("设  置","Settings");active:root.page==7;select=>{root.go(7);}}
-                Nav {clock:true;label:Locale.text("时  区","Time zones");active:root.page==11;select=>{root.go(11);}}
                 Rectangle {vertical-stretch:1;}
                 Chart {min-height:28px;preferred-height:48px;max-height:48px; up:root.chart-up; down:root.chart-down;}
                 for m in [{k:Locale.text("↑  上传","↑  Upload"),v:root.up,c:#ef974d},{k:Locale.text("↓  下载","↓  Download"),v:root.down,c:C.primary},{k:Locale.text("内核占用","Core memory"),v:root.memory,c:C.ink}]:HorizontalLayout {
@@ -544,6 +633,7 @@ export component App inherits Window {
                 if root.page==7: Btn {label:Locale.text("打开配置目录","Open config folder");pressed=>{root.action("folder","","");}}
                 if root.page==11 && !root.online: Btn {label:root.active-name=="" ? Locale.text("导入配置","Import profile") : Locale.text("启动内核","Start core");primary:true;pressed=>{root.power();}}
                 if root.page==11: Btn {label:Locale.text("安装与使用指南","Setup guide");pressed=>{root.action("zone-guide","","");}}
+                if root.page==11: Btn {label:root.install-label;primary:true;pressed=>{root.ask("extension-install","chrome","");}}
                 if root.page>0 && root.page!=7 && root.page!=8 && root.page!=11: Btn {label:Locale.text("刷新","Refresh");pressed=>{root.action("refresh","","");}}
             }
             if root.page==0: home:=ScrollView {
@@ -553,6 +643,16 @@ export component App inherits Window {
                 content-y <=> root.home-offset;
                 private property <length> half:(self.visible-width - 22px) / 2;
                 VerticalLayout {x:0px;y:0px;width:home.visible-width - 10px;height:home.content-height;spacing:12px;
+                HorizontalLayout {spacing:12px;
+                    ZoneEntry {width:home.half;shape:Symbols.globe;tint:C.primary;
+                        title:root.install-label;
+                        detail:Locale.text("网页时区跟随代理出口","Use the proxy’s time zone per site");
+                        pressed=>{root.ask("extension-install","chrome","");}}
+                    ZoneEntry {width:home.half;shape:Symbols.desktop;tint:C.good;
+                        title:Locale.text("应用隔离启动","Isolated app launch");
+                        detail:Locale.text("单独设置应用时区和语言","Set app time zone and language");
+                        pressed=>{root.go(11);root.focus-apps=true;}}
+                }
                 HorizontalLayout {spacing:12px;
                     for block[i] in [{k:Locale.text("当前配置","Active profile"),v:root.active-name=="" ? Locale.text("尚未导入配置","No profile yet") : root.active-name, sub:root.active-name=="" ? Locale.text("添加本地 YAML 或订阅链接","Add a YAML file or subscription URL") : Locale.text("管理订阅和本地文件","Manage subscriptions and local files"), pic:@image-url("../assets/itemicon/profiles.svg")},
                         {k:Locale.text("当前节点","Active proxy"),v:root.current-node=="" ? Locale.text("暂无节点","No proxy selected") : root.current-node,sub:root.group-name=="" ? Locale.text("启动内核后查看代理组","Start the core to see proxy groups") : root.group-name,pic:@image-url("../assets/itemicon/proxies.svg")}]:Card {
@@ -792,6 +892,7 @@ export component App inherits Window {
                 horizontal-scrollbar-policy:always-off;
                 content-width:self.visible-width;
                 content-height:browser-card.height + 12px + launch-card.height;
+                content-y:root.focus-apps ? clamp(self.visible-height - self.content-height, -launch-card.y, 0px) : 0px;
                 browser-card:=Card {
                     x:0px;y:0px;width:zones.visible-width - 10px;height:184px;
                     PanelHead {title:Locale.text("浏览器扩展","Browser extension");shape:Symbols.globe;}
@@ -823,6 +924,7 @@ export component App inherits Window {
                     }
                 }
                 launch-card:=Card {
+                    border-color:root.focus-apps ? C.good : C.line;
                     x:0px;y:browser-card.height + 12px;width:browser-card.width;
                     height:app-body.y + app-body.height + 14px;
                     PanelHead {title:Locale.text("应用隔离启动","Isolated app launch");shape:Symbols.desktop;tint:C.good;}
@@ -976,6 +1078,17 @@ export component App inherits Window {
             }
         }
     }
+    if root.confirm-kind=="extension-install":Rectangle {
+        background:#0006; TouchArea {}
+        ExtensionInstall {
+            mac-picker:root.mac-picker;
+            title:root.install-label;
+            browser <=> root.confirm-id;
+            action(op)=>{root.action(op,root.confirm-id,"");}
+            close=>{root.confirm-kind="";}
+            pair=>{root.confirm-kind="";root.go(11);}
+        }
+    }
     if root.confirm-kind=="zone-launch":Rectangle {
         background:#0006; TouchArea {}
         Card {width:554px;height:334px;
@@ -1004,7 +1117,7 @@ export component App inherits Window {
             }
         }
     }
-    if root.confirm-kind!="" && root.confirm-kind!="zone-launch":Rectangle {
+    if root.confirm-kind!="" && root.confirm-kind!="zone-launch" && root.confirm-kind!="extension-install":Rectangle {
         background:#0006; TouchArea {}
         Card {width:Locale.english ? 488px : 448px;height:Locale.english ? 208px : 186px;
             VerticalLayout {padding:22px;spacing:15px;

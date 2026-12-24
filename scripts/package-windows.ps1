@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-# Run on Windows x64. Set VERGE_BIN to package prebuilt files without Cargo.
+# Run on Windows x64 with Python 3. Set VERGE_BIN to package prebuilt files without Cargo.
 # VERGE_MIHOMO must point to an uncompressed local x64 Mihomo executable.
 [CmdletBinding()]
 param(
@@ -85,6 +85,10 @@ $binary = Resolve-X64Executable -Path $VergeBin
 $stage = Join-Path $OutDir ('.verge-slint-' + [Guid]::NewGuid().ToString('N'))
 [void][System.IO.Directory]::CreateDirectory($stage)
 try {
+    & python (Join-Path $root 'extension\package.py') --bundle (Join-Path $stage 'extensions')
+    if ($LASTEXITCODE -ne 0) {
+        throw "Browser extension packaging failed (exit code $LASTEXITCODE)."
+    }
     Copy-Item -LiteralPath $binary -Destination (Join-Path $stage 'verge-slint.exe')
     Copy-Item -LiteralPath $core -Destination (Join-Path $stage 'verge-mihomo.exe')
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $stage

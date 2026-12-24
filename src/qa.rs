@@ -49,7 +49,7 @@ fn language_step(dir: PathBuf, index: usize) {
         check_language(&dir, key);
         snap(&dir, &format!("09-settings-{key}"));
         if index == 3 {
-            click(90., 337.);
+            click(90., 386.);
             step(dir, 10);
         } else {
             language_step(dir, index + 1);
@@ -121,6 +121,26 @@ fn click(x: f32, y: f32) {
         p.window().dispatch_event(event);
     }
 }
+fn check_installer(p: &App) {
+    assert_eq!(p.get_confirm_kind(), "extension-install");
+    assert_eq!(p.get_confirm_id(), "chrome");
+    for (x, browser) in [(566., "chrome"), (650., "edge"), (747., "firefox")] {
+        click(x, 183.);
+        assert_eq!(p.get_confirm_id(), browser);
+        for (x, y, expected) in [
+            (599., 306., "extension-copy-url"),
+            (726., 306., "extension-manager"),
+            (720., 378., "extension-folder"),
+        ] {
+            click(x, y);
+            RECORDED_ACTION.with_borrow_mut(|action| {
+                assert_eq!(std::mem::take(action), expected, "{browser}");
+            });
+        }
+    }
+    eprintln!("Verified the installer controls for Chrome, Edge and Firefox");
+}
+
 fn step(dir: PathBuf, i: usize) {
     Timer::single_shot(
         Duration::from_millis(match i {
@@ -132,8 +152,15 @@ fn step(dir: PathBuf, i: usize) {
         move || {
             match i {
                 0 => {
+                    let p = panel().unwrap();
+                    assert!(!p.get_online());
+                    p.invoke_show_top();
                     snap(&dir, "00-home");
-                    click(98., 190.);
+                    click(347., 111.);
+                    check_installer(&p);
+                    click(772., 123.);
+                    assert!(p.get_confirm_kind().is_empty());
+                    click(98., 239.);
                 }
                 1 => {
                     snap(&dir, "01-add");
@@ -161,7 +188,7 @@ fn step(dir: PathBuf, i: usize) {
                         p.set_windows_tun(is_windows);
                         for (on, op) in [(false, "tun-start"), (true, "tun-stop")] {
                             p.set_tun(on);
-                            click(550., 309.);
+                            click(550., 397.);
                             RECORDED_ACTION
                                 .with_borrow_mut(|action| assert_eq!(std::mem::take(action), op));
                             assert!(p.get_confirm_kind().is_empty());
@@ -173,7 +200,7 @@ fn step(dir: PathBuf, i: usize) {
                     p.set_tun(false);
                     for enabled in [false, true] {
                         p.set_system_on(enabled);
-                        click(550., 269.);
+                        click(550., 357.);
                         RECORDED_ACTION
                             .with_borrow_mut(|action| assert_eq!(std::mem::take(action), "system"));
                         assert!(p.get_confirm_kind().is_empty());
@@ -183,7 +210,7 @@ fn step(dir: PathBuf, i: usize) {
                     }
                     p.set_system_on(false);
                     p.set_windows_tun(windows);
-                    click(90., 140.);
+                    click(90., 189.);
                 }
                 5 => {
                     snap(&dir, "05-groups");
@@ -195,11 +222,11 @@ fn step(dir: PathBuf, i: usize) {
                 }
                 7 => {
                     snap(&dir, "07-picked");
-                    click(90., 288.);
+                    click(90., 337.);
                 }
                 8 => {
                     snap(&dir, "08-rules");
-                    click(90., 435.);
+                    click(90., 484.);
                 }
                 9 => {
                     snap(&dir, "09-settings");
@@ -209,11 +236,11 @@ fn step(dir: PathBuf, i: usize) {
                 }
                 10 => {
                     snap(&dir, "10-logs");
-                    click(90., 386.);
+                    click(90., 435.);
                 }
                 11 => {
                     snap(&dir, "11-test");
-                    click(90., 239.);
+                    click(90., 288.);
                 }
                 12 => {
                     snap(&dir, "12-connections");
@@ -277,11 +304,63 @@ fn step(dir: PathBuf, i: usize) {
                 }
                 19 => {
                     snap(&dir, "19-rule-sets");
-                    click(90., 484.);
+                    click(90., 140.);
                 }
                 20 => {
                     assert_eq!(panel().unwrap().get_page(), 11);
                     snap(&dir, "20-zones");
+                    click(90., 88.);
+                }
+                21 => {
+                    let p = panel().unwrap();
+                    assert_eq!(p.get_page(), 0);
+                    check_language(&dir, "en");
+                    p.invoke_show_top();
+                    snap(&dir, "21-home-en");
+                    click(347., 111.);
+                }
+                22 => {
+                    let p = panel().unwrap();
+                    snap(&dir, "22-install-en");
+                    check_installer(&p);
+                    snap(&dir, "22-firefox-en");
+                    click(772., 123.);
+                    assert!(p.get_confirm_kind().is_empty());
+                    click(746., 111.);
+                }
+                23 => {
+                    assert_eq!(panel().unwrap().get_page(), 11);
+                    snap(&dir, "23-isolated-en");
+                    dispatch("language".into(), "zh-CN".into(), "".into());
+                    click(90., 88.);
+                }
+                24 => {
+                    let p = panel().unwrap();
+                    assert_eq!(p.get_page(), 0);
+                    check_language(&dir, "zh-CN");
+                    p.invoke_show_top();
+                    snap(&dir, "24-home-zh-CN");
+                    click(347., 111.);
+                }
+                25 => {
+                    let p = panel().unwrap();
+                    snap(&dir, "25-install-zh-CN");
+                    check_installer(&p);
+                    snap(&dir, "25-firefox-zh-CN");
+                    click(719., 588.);
+                    assert!(p.get_confirm_kind().is_empty());
+                }
+                26 => {
+                    let p = panel().unwrap();
+                    assert_eq!(p.get_page(), 11);
+                    snap(&dir, "26-zones-zh-CN");
+                    click(925., 35.);
+                    assert_eq!(p.get_confirm_kind(), "extension-install");
+                    click(772., 123.);
+                    dispatch("language".into(), "en".into(), "".into());
+                }
+                27 => {
+                    check_language(&dir, "en");
                     dispatch("quit".into(), "".into(), "".into());
                     return;
                 }

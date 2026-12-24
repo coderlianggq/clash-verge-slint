@@ -137,6 +137,11 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
+      - name: Get the release ZIPs to verify the installed extensions
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: installer-extensions
+          path: dist
       - name: Prepare Rust
         shell: bash
         run: |
@@ -206,6 +211,7 @@ jobs:
           cmp "$PWD/target/release/verge-tun" "$app/verge-tun"
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends "./$deb"
           test "$(stat -c '%u:%g:%a' /usr/lib/clash-verge-slint/verge-tun)" = 0:0:755
+          python3 extension/package.py --out dist --verify-bundle /usr/lib/clash-verge-slint/extensions
           echo "TEST_APP=/usr/bin/clash-verge-slint" >> "$GITHUB_ENV"
 
       - name: Exercise TUN and rollback inside a disposable network namespace
@@ -289,6 +295,11 @@ jobs:
           if ($LASTEXITCODE) { throw 'NSIS failed' }
           7z t $setup
           if ($LASTEXITCODE) { throw 'Installer integrity check failed' }
+          $unpacked = Join-Path $env:RUNNER_TEMP 'verify-setup'
+          7z x -y "-o$unpacked" $setup
+          if ($LASTEXITCODE) { throw 'Installer extraction failed' }
+          python extension/package.py --out dist --verify-bundle (Join-Path $unpacked 'extensions')
+          if ($LASTEXITCODE) { throw 'Installed browser extensions differ from the release ZIPs' }
 
       - name: Build and verify the macOS disk image
         if: runner.os == 'macOS'
@@ -302,6 +313,10 @@ jobs:
           python -m pip install 'dmgbuild==1.6.5'
           bash scripts/package-mac.sh
           bash scripts/package-dmg.sh
+          volume=$(mktemp -d "$RUNNER_TEMP/verify-dmg.XXXXXX")
+          hdiutil attach -readonly -nobrowse -mountpoint "$volume" "dist/Clash-Verge-Slint-$VERSION-macOS-arm64.dmg"
+          trap 'hdiutil detach "$volume"' EXIT
+          python3 extension/package.py --out dist --verify-bundle "$volume/Clash Verge Slint.app/Contents/Resources/extensions"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:

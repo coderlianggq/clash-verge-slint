@@ -36,6 +36,7 @@ app="$stage/$name"
 macos="$app/Contents/MacOS"
 resources="$app/Contents/Resources"
 mkdir -p "$macos" "$resources"
+python3 "$root/extension/package.py" --bundle "$resources/extensions"
 
 # Sign only the staged copy. Cargo's output must stay intact for future builds.
 unset VERGE_TUN_HELPER_SHA256

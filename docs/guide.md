@@ -23,7 +23,7 @@
 
 ### 浏览器按主页面切换时区
 
-1. 在[发布页](https://github.com/coderlianggq/clash-verge-slint/releases/latest)下载与客户端同版本的扩展 ZIP。Chrome 或 Edge 125 及以上选择 `Chromium.zip` 结尾的文件，Firefox 140 及以上选择 `Firefox.zip` 结尾的文件。解压后按[安装步骤](../extension/README.md#简体中文)加载。Firefox 临时扩展需要在重启浏览器后重新加载，且仅调整日期格式化。
+1. 点击首页或「时区」页的「安装浏览器扩展」，选择浏览器并打开扩展管理页。点击「打开目录并复制路径」，在浏览器内按[安装向导](../extension/README.md#简体中文)加载内置文件。Chrome 和 Edge 请选择 Chromium 目录，Firefox 请选择 manifest.json，重启 Firefox 后需重新加载。
 2. 确认浏览器流量经过 Mihomo。打开「时区 → 浏览器扩展」，看到「监听中」后点击「复制配对码」。将配对码粘贴到扩展，点击「配对并开启」。请妥善保管配对码，泄露时使用「重置配对码」并重新配对。
 3. 打开网站，查看扩展状态。扩展使用配对码向本机的 `127.0.0.1:17987` 发送主页面主机名、端口和浏览器类型，不发送网址路径、查询参数和 Cookie。客户端根据 Mihomo 活动连接核对出口，可能经对应线路向 IP.SB 查询时区。直连、连接已关闭或线路无法确认时，扩展会尝试恢复默认时区。浏览器和网页语言保持原样。
 
@@ -38,7 +38,7 @@
 在下载目录中执行以下命令，安装后从应用菜单或终端启动。
 
 ```sh
-sudo apt install ./Clash-Verge-Slint-0.1.2-linux-amd64.deb
+sudo apt install ./Clash-Verge-Slint-0.1.3-linux-amd64.deb
 clash-verge-slint
 ```
 
