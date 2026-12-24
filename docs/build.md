@@ -50,6 +50,15 @@ $env:VERGE_MIHOMO = "$PWD\target\mihomo\verge-mihomo.exe"
 
 继续执行 [Windows 构建步骤](../scripts/setup-windows.md#在-windows-上构建)，将示例中的内核路径替换为上面下载的文件。完整安装包包括桌面程序、Mihomo、服务及安装和卸载服务的辅助程序。普通开发运行可使用 `cargo run --release --locked`。测试按需服务时需使用完整安装包，并移除调试用的内核路径覆盖。
 
+## 浏览器扩展
+
+安装 Node.js 20 或更高版本和 Python 3.9 或更高版本。在仓库根目录运行以下命令，分别生成 Chromium 和 Firefox 的 ZIP 文件。安装步骤见[时区指南](./time-zones.md#时区)。
+
+```sh
+node --test extension/tests/*.test.mjs
+python3 extension/package.py --out dist
+```
+
 ## 目录
 
 | 路径 | 用途 |
@@ -60,12 +69,13 @@ $env:VERGE_MIHOMO = "$PWD\target\mihomo\verge-mihomo.exe"
 | `src/profiles.rs`、`crates/` | 配置、订阅与服务检测 |
 | `src/elevation.rs`、`src/tun_config.rs`、`vendor/service/` | Windows 服务、权限与 TUN 配置 |
 | `src/elevation_unix.rs`、`src/bin/verge-tun.rs`、`src/tun_device.rs`、`src/tun_ipc.rs` | macOS 和 Linux 按需授权、设备传递与路由管理 |
+| `src/zones.rs`、`src/isolated.rs`、`extension/` | 本机配对、出口时区识别、应用隔离启动与浏览器扩展 |
 | `tests/real_mihomo.rs` | 本地回环与配置切换集成测试 |
 
 ## 自动发行
 
 1. 更新根目录 `Cargo.toml` 的版本以及 `scripts/setup-windows.nsi` 中的 `VERSION`，运行 Cargo 刷新锁文件并完成测试。
-2. 在 `docs/releases/vX.Y.Z.md` 添加版本说明，将更改提交到默认分支。
+2. 在 `docs/releases/vX.Y.Z.md` 添加包含 `## What's new` 和 `## 更新内容` 两个标题的双语版本说明，将更改提交到默认分支。
 3. 在该提交创建并推送 `vX.Y.Z` 标签。也可以在默认分支手动运行 [Release 工作流](../.github/workflows/release.yml)。
 
-三个平台构建完成后，工作流会生成 SHA-256 校验文件、检查标签指向的提交并发布安装包。工作流使用仓库内置的 GitHub 令牌。仅发布步骤需要写权限。
+三个平台构建完成后，工作流会生成 SHA-256 校验文件、检查标签指向的提交并发布三个安装包和两个扩展。工作流使用仓库内置的 GitHub 令牌。仅发布步骤需要写权限。

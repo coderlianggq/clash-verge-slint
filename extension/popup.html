@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clash Verge Slint</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <header><img src="32x32.png" width="28" height="28" alt="">
+    <h1>Clash Verge <span>Slint</span></h1>
+    <button type="button" id="language">简体中文</button>
+  </header>
+  <main>
+    <section>
+      <label class="switch"><span id="title"></span>
+        <input type="checkbox" id="follow" role="switch" disabled>
+      </label>
+      <div class="state" aria-live="polite">
+        <div><strong id="status"></strong><span id="zone"></span></div>
+        <button id="refresh" type="button" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4L20 10L14 10M20 10C18 1 5 2 4 11C3 21 16 24 20 14"/></svg>
+        </button>
+      </div>
+    </section>
+    <p id="hint"></p>
+    <form id="pair">
+      <label id="pairTitle" for="token"></label>
+      <div class="line">
+        <input id="token" type="password" maxlength="64" required autocomplete="off" spellcheck="false">
+        <button id="connect"></button>
+      </div>
+      <p id="error" role="alert" hidden></p>
+    </form>
+    <button type="button" id="forget" hidden></button>
+    <footer id="scope"></footer>
+  </main>
+</body>
+</html>

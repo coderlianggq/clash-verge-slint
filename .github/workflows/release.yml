@@ -22,7 +22,6 @@ jobs:
     outputs:
       number: ${{ steps.version.outputs.number }}
       commit: ${{ steps.version.outputs.commit }}
-      has_notes: ${{ steps.version.outputs.has_notes }}
       existing: ${{ steps.version.outputs.existing }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -51,11 +50,8 @@ jobs:
           fi
           echo "number=$version" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          if [[ -s "docs/releases/v$version.md" ]]; then
-            echo "has_notes=true" >> "$GITHUB_OUTPUT"
-          fi
 
-      - name: Verify published installers without replacing them
+      - name: Verify published assets without replacing them
         if: steps.version.outputs.existing == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,15 +64,48 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             [[ "$remote" == "$(git rev-parse HEAD)" ]]
           fi
-          win="Clash-Verge-Slint-$VERSION-Windows-x64-Setup.exe"
-          mac="Clash-Verge-Slint-$VERSION-macOS-arm64.dmg"
-          linux="Clash-Verge-Slint-$VERSION-linux-amd64.deb"
+          base="Clash-Verge-Slint-$VERSION"
+          assets=("$base-Windows-x64-Setup.exe" "$base-macOS-arm64.dmg" "$base-linux-amd64.deb")
+          # The first two releases predate the browser extensions.
+          if [[ "$VERSION" != 0.1.0 && "$VERSION" != 0.1.1 ]]; then
+            assets+=("$base-Chromium.zip" "$base-Firefox.zip")
+          fi
           cd "$(mktemp -d)"
-          gh release download "$tag" --pattern "$win" --pattern "$mac" --pattern "$linux" --pattern SHA256SUMS.txt
-          test -s "$win" && test -s "$mac" && test -s "$linux" || exit 1
-          sha256sum "$win" "$mac" "$linux" > computed.txt
+          gh release download "$tag" --pattern "$base-*" --pattern SHA256SUMS.txt
+          for file in "${assets[@]}"; do test -s "$file"; done
+          sha256sum "${assets[@]}" > computed.txt
           cmp computed.txt SHA256SUMS.txt
-          echo "Verified all three installers for $tag ($remote)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified ${#assets[@]} packages for $tag ($remote)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check bilingual release notes and test both browser extensions
+        if: steps.version.outputs.existing != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          set -euo pipefail
+          notes="docs/releases/v$VERSION.md"
+          if ! grep -Fxq "## What's new" "$notes" || ! grep -Fxq "## 更新内容" "$notes"; then
+            echo "::error file=$notes::Include English and Chinese release notes."
+            exit 1
+          fi
+          node --test extension/tests/*.test.mjs
+          python3 extension/package.py --out dist
+          for target in Chromium Firefox; do
+            package="dist/Clash-Verge-Slint-$VERSION-$target.zip"
+            unzip -tq "$package"
+            unzip -p "$package" manifest.json | jq -e --arg version "$VERSION" '.version == $version' >/dev/null
+          done
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: steps.version.outputs.existing != 'true'
+        with:
+          name: installer-extensions
+          path: |
+            dist/Clash-Verge-Slint-${{ steps.version.outputs.number }}-Chromium.zip
+            dist/Clash-Verge-Slint-${{ steps.version.outputs.number }}-Firefox.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   build:
     needs: version
@@ -295,24 +324,21 @@ jobs:
           pattern: installer-*
           merge-multiple: true
           path: dist
-      - name: Publish all three verified installers and SHA256SUMS.txt
+      - name: Publish the desktop installers, browser extensions and SHA256SUMS.txt
         working-directory: dist
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.number }}
           COMMIT: ${{ needs.version.outputs.commit }}
-          HAS_NOTES: ${{ needs.version.outputs.has_notes }}
         run: |
           set -euo pipefail
           tag="v$VERSION"
-          win="Clash-Verge-Slint-$VERSION-Windows-x64-Setup.exe"
-          mac="Clash-Verge-Slint-$VERSION-macOS-arm64.dmg"
-          linux="Clash-Verge-Slint-$VERSION-linux-amd64.deb"
-          test -s "$win"
-          test -s "$mac"
-          test -s "$linux"
-          sha256sum "$win" "$mac" "$linux" > SHA256SUMS.txt
+          base="Clash-Verge-Slint-$VERSION"
+          assets=("$base-Windows-x64-Setup.exe" "$base-macOS-arm64.dmg" "$base-linux-amd64.deb"
+                  "$base-Chromium.zip" "$base-Firefox.zip")
+          for file in "${assets[@]}"; do test -s "$file"; done
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
           # Dispatch can create the tag only on the exact commit that was built.
           if [[ "$GITHUB_REF_TYPE" == branch ]]; then
             latest=$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)
@@ -324,16 +350,11 @@ jobs:
           fi
           remote=$(gh api "repos/$GH_REPO/commits/refs/tags/$tag" --jq .sha)
           [[ "$remote" == "$COMMIT" ]] || { echo "::error::Release tag points to another commit"; exit 1; }
-          if [[ "$HAS_NOTES" == true ]]; then
-            gh api -H 'Accept: application/vnd.github.raw+json' \
-              "repos/$GH_REPO/contents/docs/releases/$tag.md?ref=$COMMIT" > "$RUNNER_TEMP/notes.md"
-            test -s "$RUNNER_TEMP/notes.md"
-            notes=(--notes-file "$RUNNER_TEMP/notes.md")
-          else
-            notes=(--generate-notes --notes $'Download Setup.exe for Windows x64, the DMG for Apple Silicon, or the DEB for Ubuntu and Debian x86_64. All installers include Mihomo and support on-demand TUN.\n\nWindows x64 请下载 Setup.exe，Apple Silicon 请下载 DMG，Ubuntu 和 Debian x86_64 请下载 DEB。安装包已内置 Mihomo。三端均支持按需启动 TUN。')
-          fi
-          gh release create "$tag" "$win" "$mac" "$linux" SHA256SUMS.txt --verify-tag \
-            --title "Clash Verge Slint $tag" "${notes[@]}"
-          gh release download "$tag" --dir verify --pattern "$win" --pattern "$mac" --pattern "$linux" --pattern SHA256SUMS.txt
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GH_REPO/contents/docs/releases/$tag.md?ref=$COMMIT" > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" "${assets[@]}" SHA256SUMS.txt --verify-tag \
+            --title "Clash Verge Slint $tag" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release download "$tag" --dir verify --pattern "$base-*" --pattern SHA256SUMS.txt
           cmp SHA256SUMS.txt verify/SHA256SUMS.txt
           (cd verify && sha256sum --check SHA256SUMS.txt)

@@ -1,0 +1,45 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f0f2f5; --card: #fff; --ink: #172030; --sub: #56657a; --line: #e3e7ed;
+  --primary: #2169dd; --good: #08774f; --warn: #a74c03; --soft: #e1ebff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e2027; --card: #262a36; --ink: #f2f4fa; --sub: #a2adbf; --line: #3b404e;
+    --primary: #65adff; --good: #58d3a0; --warn: #ffb44d; --soft: #253d64;
+  }
+}
+* { box-sizing: border-box; }
+body { width: 342px; margin: 0; color: var(--ink); background: var(--bg);
+       font: 13px/1.5 system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+header, .switch, .state, .line { display: flex; align-items: center; gap: 8px; }
+header { padding: 14px 16px 0; }
+h1 { font-size: 16px; font-weight: 700; margin: 0; flex: 1; }
+h1 span { color: var(--primary); }
+main { padding: 14px 16px; }
+section { border-radius: 11px; border: 1px solid var(--line); background: var(--card); }
+.switch, .state { justify-content: space-between; padding: 12px; }
+.state { min-height: 62px; border-top: 1px solid var(--line); }
+label { font-weight: 600; }
+#zone { display: block; font-size: 12px; color: var(--sub); overflow-wrap: anywhere; }
+[data-tone=good] { color: var(--good); }
+[data-tone=warn], #error { color: var(--warn); }
+input, button { font: inherit; border: 1px solid var(--line); background: var(--card); border-radius: 6px; }
+button { padding: 5px 9px; cursor: pointer; color: var(--primary); font-weight: 550; }
+button:enabled:hover { background: var(--soft); }
+:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+#refresh { width: 32px; height: 32px; padding: 6px; flex-shrink: 0; }
+svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#follow { appearance: none; width: 39px; height: 23px; margin: 0; padding: 3px; border: 0;
+          border-radius: 12px; background: #848c9a; cursor: pointer; flex-shrink: 0; }
+#follow::before { content: ""; display: block; border-radius: 50%; width: 17px; height: 17px; background: white; }
+#follow:checked { background: #3475f7; }
+#follow:checked::before { transform: translateX(16px); }
+.line { margin-top: 7px; }
+#token { min-width: 0; flex: 1; padding: 7px 9px; color: var(--ink); }
+#connect { color: white; border: 0; background: #2864dd; padding: 8px 12px; }
+#connect:hover { background: #215fdf; }
+#language { font-size: 12px; }
+p, footer { color: var(--sub); margin: 12px 0; font-size: 12px; line-height: 1.6; }
+footer { border-top: 1px solid var(--line); padding-top: 10px; margin-bottom: 0; }

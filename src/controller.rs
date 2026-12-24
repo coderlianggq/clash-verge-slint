@@ -36,6 +36,8 @@ pub struct Settings {
     pub auto_update: bool,
     pub sort_delay: bool,
     pub home: home::Preferences,
+    pub zone_enabled: bool,
+    pub zone_apps: Vec<String>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -50,6 +52,8 @@ impl Default for Settings {
             auto_update: false,
             sort_delay: false,
             home: Default::default(),
+            zone_enabled: false,
+            zone_apps: vec![],
         }
     }
 }
@@ -75,6 +79,9 @@ impl Settings {
 #[derive(Serialize, Deserialize)]
 pub struct Snapshot {
     pub cfg: Settings,
+    pub zone_ready: bool,
+    pub zone_status: String,
+    pub zone_busy: bool,
     pub english: bool,
     pub online: bool,
     pub service_mode: String,
@@ -97,6 +104,7 @@ pub enum Event {
     State(Snapshot),
     Rows(i32, Vec<Item>, String),
     Note(String, bool),
+    Pairing(String),
     FinishImport,
     Edit(String, String),
     Saved,
@@ -117,6 +125,7 @@ pub enum Msg {
     Action(String, String, String),
     Delay(u64, String, String, Option<String>),
     TestDone(u64),
+    ZoneLaunch(u64, String, bool, Result<String>),
     Home(home::Update),
     Exit,
 }
@@ -147,6 +156,10 @@ struct Worker {
     owns_proxy: bool,
     autostart: bool,
     media: std::collections::HashMap<String, data::MediaResult>,
+    zone_bridge: Option<crate::zones::Bridge>,
+    zone_generation: u64,
+    zone_status: String,
+    zone_busy: bool,
 }
 fn stop(flag: &mut Option<Flag>) {
     if let Some(f) = flag.take() {
@@ -170,6 +183,7 @@ impl Worker {
         self.dir.join("system-proxy-backup.json").is_file()
     }
     fn state(&self) {
+        self.sync_bridge();
         let current = if self.mode == "direct" {
             (
                 tr!("直连模式", "Direct mode").into(),
@@ -181,6 +195,9 @@ impl Worker {
         };
         post(Event::State(Snapshot {
             cfg: self.cfg.clone(),
+            zone_ready: self.zone_bridge.as_ref().is_some_and(|b| b.ready()),
+            zone_busy: self.zone_busy,
+            zone_status: self.zone_status.clone(),
             english: crate::i18n::english(),
             online: self.engine.client().is_some(),
             #[cfg(windows)]
@@ -383,7 +400,15 @@ impl Worker {
             });
         }
     }
+    fn changed_route(&mut self) {
+        self.zone_generation = self.zone_generation.wrapping_add(1);
+        self.zone_status.clear();
+        if let Some(b) = &self.zone_bridge {
+            b.reset();
+        }
+    }
     fn reset(&mut self) {
+        self.changed_route();
         self.home.invalidate(true);
         stop(&mut self.monitor);
         stop(&mut self.logging);
@@ -554,14 +579,6 @@ impl Worker {
                     tr!("TUN 已开启", "TUN is on.")
                 );
                 self.client()?;
-                notify(if cfg!(windows) {
-                    tr!("正在启动 TUN 服务…", "Starting the TUN service…")
-                } else {
-                    tr!(
-                        "请在系统窗口中授权启动 TUN…",
-                        "Approve the system prompt to start TUN…"
-                    )
-                });
                 self.reset();
                 let result = self.engine.enable_tun(&self.mode);
                 self.home.restarted();
@@ -577,7 +594,6 @@ impl Worker {
                         "Could not confirm the core status. TUN was cancelled."
                     ));
                 }
-                notify(tr!("TUN 已开启", "TUN is on."));
             }
             "tun-stop" => {
                 if self.engine.elevated() {
@@ -594,13 +610,157 @@ impl Worker {
                         )
                     );
                 }
-                notify(tr!("已关闭 TUN", "TUN is off."));
             }
             _ => bail!(tr!("无效的 TUN 操作", "Invalid TUN action.")),
         }
         Ok(())
     }
+    fn sync_bridge(&self) {
+        if let Some(bridge) = &self.zone_bridge {
+            bridge.sync(self.engine.client(), self.cfg.port)
+        }
+    }
+
+    fn zone_action(&mut self, op: &str, a: String, b: String) -> Result<()> {
+        ensure!(
+            self.page == 11,
+            tr!("请打开时区页面", "Open the Time zones page.")
+        );
+        let mut next = self.cfg.clone();
+        match op {
+            "zone-toggle" => {
+                next.zone_enabled = !next.zone_enabled;
+                let bridge = if next.zone_enabled {
+                    Some(crate::zones::Bridge::start(&self.dir)?)
+                } else {
+                    None
+                };
+                next.save(&self.dir)?;
+                self.cfg = next;
+                self.zone_bridge = bridge;
+                self.sync_bridge();
+                return Ok(());
+            }
+            "zone-copy" | "zone-rotate" => {
+                let helper = self
+                    .zone_bridge
+                    .as_ref()
+                    .filter(|h| h.ready())
+                    .context(tr!(
+                        "请先开启浏览器联动",
+                        "Enable the browser helper first."
+                    ))?;
+                if op == "zone-rotate" {
+                    helper.rotate(&self.dir)?;
+                    self.sync_bridge();
+                    notify(tr!(
+                        "配对码已重置，请重新复制",
+                        "Pairing code reset. Copy the new code."
+                    ));
+                } else {
+                    post(Event::Pairing(helper.token()));
+                }
+                return Ok(());
+            }
+            "zone-add" => {
+                crate::isolated::check_app(Path::new(&a))?;
+                ensure!(
+                    !next.zone_apps.contains(&a),
+                    tr!("该应用已添加", "App already added.")
+                );
+                ensure!(
+                    next.zone_apps.len() < 64,
+                    tr!("最多添加 64 个应用", "You can add up to 64 apps.")
+                );
+                next.zone_apps.push(a);
+            }
+            "zone-remove" => {
+                next.zone_apps.retain(|p| p != &a);
+            }
+            "zone-launch" | "zone-launch-en" => {
+                ensure!(
+                    !self.zone_busy && self.engine.running() && self.cfg.zone_apps.contains(&a),
+                    tr!("内核或应用未就绪", "The core or app is not ready.")
+                );
+                let port = self.cfg.port;
+                let english = op == "zone-launch-en";
+                let tx = self.tx.clone();
+                let generation = self.zone_generation;
+                thread::Builder::new()
+                    .name("launch-zone".into())
+                    .spawn(move || {
+                        let result = (|| -> Result<String> {
+                            let zone = if b.trim().is_empty() {
+                                crate::dashboard::ip_info(port)?.timezone
+                            } else {
+                                b.trim().to_string()
+                            };
+                            crate::isolated::validate_zone(&zone)?;
+                            Ok(zone)
+                        })();
+                        let _ = tx.send(Msg::ZoneLaunch(generation, a, english, result));
+                    })?;
+                self.zone_busy = true;
+                return Ok(());
+            }
+            _ => bail!(tr!("无效操作", "Invalid action.")),
+        }
+        next.save(&self.dir)?;
+        self.cfg = next;
+        self.zone_status.clear();
+        Ok(())
+    }
+
+    fn zone_launch(
+        &mut self,
+        generation: u64,
+        app: &str,
+        english: bool,
+        result: Result<String>,
+    ) -> Result<()> {
+        self.zone_busy = false;
+        self.zone_status.clear();
+        ensure!(
+            self.zone_generation == generation
+                && self.engine.running()
+                && self.cfg.zone_apps.iter().any(|p| p == app),
+            tr!(
+                "代理配置或应用已更改，请重新启动应用",
+                "The route or app changed. Please launch again."
+            )
+        );
+        let zone = result?;
+        crate::isolated::launch(Path::new(app), &zone, self.cfg.port, &self.dir, english)?;
+        let name = Path::new(app)
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy();
+        self.zone_status = trf!(
+            "已请求启动 {name} · {zone}",
+            "Launch requested for {name} · {zone}"
+        );
+        Ok(())
+    }
+
     fn action(&mut self, op: &str, a: String, b: String) -> Result<()> {
+        if op.starts_with("zone-") {
+            return self.zone_action(op, a, b);
+        }
+        if matches!(
+            op,
+            "mode"
+                | "select"
+                | "tun-start"
+                | "tun-stop"
+                | "reload"
+                | "stop"
+                | "provider"
+                | "start"
+                | "activate"
+                | "system"
+        ) {
+            self.changed_route();
+        }
         match op {
             "ip-auto" | "site-add" | "site-remove" => {
                 let mut next = self.cfg.clone();
@@ -934,12 +1094,19 @@ impl Worker {
     fn sync_language(&mut self) -> bool {
         if self.cfg.language.apply() {
             self.last_rows = None;
+            self.zone_status.clear();
             self.home.clear_localized_error();
             return true;
         }
         false
     }
     fn run(&mut self, rx: Receiver<Msg>) {
+        if self.cfg.zone_enabled {
+            match crate::zones::Bridge::start(&self.dir) {
+                Ok(b) => self.zone_bridge = Some(b),
+                Err(e) => fail(e),
+            }
+        }
         if let Err(e) = self.refresh_profiles() {
             fail(e);
         }
@@ -1021,6 +1188,13 @@ impl Worker {
                         }
                         dirty = true;
                     }
+                    redraw = false;
+                }
+                Ok(Msg::ZoneLaunch(generation, path, english, result)) => {
+                    if let Err(e) = self.zone_launch(generation, &path, english, result) {
+                        fail(e);
+                    }
+                    self.state();
                     redraw = false;
                 }
                 Ok(Msg::Home(update)) => {
@@ -1145,6 +1319,10 @@ pub fn start(dir: PathBuf, cfg: Settings) -> (Sender<Msg>, thread::JoinHandle<()
             owns_proxy: false,
             autostart: crate::autostart::enabled(),
             media: Default::default(),
+            zone_bridge: None,
+            zone_generation: 0,
+            zone_busy: false,
+            zone_status: String::new(),
         };
         worker.run(rx);
     });

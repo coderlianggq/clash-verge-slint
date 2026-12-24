@@ -27,7 +27,7 @@ export component Tray inherits SystemTrayIcon {
         MenuSeparator {}
         MenuItem { title: root.online ? Locale.text("停止内核","Stop core") : Locale.text("启动内核","Start core"); activated => { root.action("power","",""); } }
         MenuItem { title: Locale.text("系统代理","System proxy"); checked: root.system-on; activated => { root.action("system","",""); } }
-        MenuItem { title: root.tun ? Locale.text("关闭虚拟网卡","Turn off TUN") : Locale.text("虚拟网卡设置…","TUN settings…"); checked: root.tun; enabled: root.online; activated => { if root.tun { root.action("tun-stop","",""); } else { root.action("open","7",""); } } }
+        MenuItem { title: Locale.text("虚拟网卡模式","TUN mode"); checked: root.tun; enabled: root.online; activated => { root.action(root.tun ? "tun-stop" : "tun-start","",""); } }
         Menu { title: Locale.text("代理模式","Proxy mode");
             MenuItem { title:Locale.text("规则","Rule"); checked: root.mode == "rule"; enabled:root.online; activated => {root.action("mode","rule","");} }
             MenuItem { title:Locale.text("全局","Global"); checked: root.mode == "global"; enabled:root.online; activated => {root.action("mode","global","");} }
@@ -37,6 +37,7 @@ export component Tray inherits SystemTrayIcon {
             for item in root.shortcuts: MenuItem { title:item.node; checked:item.selected; activated => {root.action("select",item.group,item.node);} }
             MenuItem { title: Locale.text("全部代理组…","All proxy groups…"); activated => {root.action("open","1","");} }
         }
+        MenuItem { title: Locale.text("时区…","Time zones…"); activated => {root.action("open","11","");} }
         MenuItem { title: Locale.text("更新当前订阅","Update active profile"); activated => {root.action("update","","");} }
         MenuSeparator {}
         MenuItem { title: Locale.text("退出 Clash Verge Slint","Quit Clash Verge Slint"); activated => {root.action("quit","","");} }
@@ -139,11 +140,16 @@ component ChoiceRow inherits Rectangle {
 }
 component Nav inherits Rectangle {
     in property <image> symbol;
+    in property <bool> clock;
     in property <string> label;
     in property <bool> active;
     callback select();
     height:44px; border-radius:9px; background:active ? C.soft : area.has-hover ? C.hover : transparent;
-    Image {source:root.symbol; width:23px; height:23px; x:16px;}
+    if root.clock:Rectangle {
+        x:16px;width:23px;height:23px;border-radius:12px;background:@linear-gradient(145deg,#ffb045,#e35f24);
+        Path {width:17px;height:17px;viewbox-width:24;viewbox-height:24;stroke:white;stroke-width:2px;fill:transparent;commands:"M3 12 A9 9 0 1 0 21 12 A9 9 0 1 0 3 12 Z M12 6 V12 L16 14";}
+    }
+    if !root.clock:Image {source:root.symbol; width:23px; height:23px; x:16px;}
     Label { x:Locale.english ? 51px : 64px; width:parent.width - self.x - 7px; text:root.label; font-size:15px; font-weight:root.active ? 700 : 520; color:root.active ? C.primary : C.ink; }
     area := TouchArea {mouse-cursor:pointer; clicked => {root.select();}}
 }
@@ -184,6 +190,8 @@ global Symbols {
     out property <string> chip:"M5 5 H19 V19 H5 Z M9 9 H15 V15 H9 Z M8 2 V5 M12 2 V5 M16 2 V5 M8 19 V22 M12 19 V22 M16 19 V22 M2 8 H5 M2 12 H5 M2 16 H5 M19 8 H22 M19 12 H22 M19 16 H22";
     out property <string> circle:"M3 12 A9 9 0 1 0 21 12 A9 9 0 1 0 3 12 Z";
     out property <string> info:circle + " M12 11 V17 M12 7 V9";
+
+    out property <string> desktop:"M5 4 H19 Q22 4 22 7 V14 Q22 17 19 17 H5 Q2 17 2 14 V7 Q2 4 5 4 Z M12 17 V21 M7 21 H17";
     out property <string> globe:circle + " M3 12 H21 M12 3 C7 6 7 18 12 21 C17 18 17 6 12 3 Z";
     out property <string> settings:"M10 2 H14 L15 5 L17 6 L20 5 L22 9 L20 11 V13 L22 15 L20 19 L17 18 L15 19 L14 22 H10 L9 19 L7 18 L4 19 L2 15 L4 13 V11 L2 9 L4 5 L7 6 L9 5 Z M9 12 A3 3 0 1 0 15 12 A3 3 0 1 0 9 12";
     out property <string> eye:"M2 12 C7 3 17 3 22 12 C17 21 7 21 2 12 Z M9 12 A3 3 0 1 0 15 12 A3 3 0 1 0 9 12";
@@ -388,6 +396,15 @@ export component App inherits Window {
     in property <string> ip-asn;
     in property <string> ip-org;
     in property <string> ip-timezone;
+    in property <bool> zone-enabled;
+    in property <bool> zone-ready;
+    in property <bool> zone-busy;
+    in property <string> zone-status;
+    in property <[Row]> zone-apps;
+    private property <bool> manual-zone;
+    private property <string> zone-input;
+    private property <string> launch-zone;
+    private property <bool> launch-english;
     in property <string> ip-coordinates;
     in property <int> ip-countdown;
     in property <string> ip-error;
@@ -464,20 +481,18 @@ export component App inherits Window {
         else {root.action("power","","");}
     }
     function sys() {
-        if root.recovery || root.system-on {root.action("system","","");}
-        else if root.online {root.ask("system","",Locale.text("将系统代理切换到 127.0.0.1:\{root.port}，关闭时恢复原设置。","Set the system proxy to 127.0.0.1:\{root.port}? Turning it off will restore your previous settings."));}
+        if root.recovery || root.system-on || root.online {root.action("system","","");}
         else {root.notice=Locale.text("请先启动内核","Start the core first.");root.error=true;}
     }
     function vpn() {
         if root.tun { root.action("tun-stop","",""); }
-        else if root.online && root.windows-tun {root.action("tun-start","","");}
-        else if root.online {root.ask("tun-start","",Locale.text("开启 TUN 会临时调整路由。系统将请求管理员授权，关闭 TUN 后恢复普通内核。继续？","TUN temporarily changes network routes and requires administrator approval. Turning it off restores the regular core. Continue?"));}
+        else if root.online {root.action("tun-start","","");}
         else {root.notice=Locale.text("请先启动内核","Start the core first.");root.error=true;}
     }
     private property <[string]> titles:[
         Locale.text("首页","Home"),Locale.text("代理组","Proxies"),Locale.text("订阅","Profiles"),Locale.text("连接","Connections"),Locale.text("规则","Rules"),
         Locale.text("日志","Logs"),Locale.text("延迟测试","Latency"),Locale.text("设置","Settings"),Locale.text("解锁测试","Service tests"),
-        Locale.text("代理集合","Proxy providers"),Locale.text("规则集合","Rule providers")
+        Locale.text("代理集合","Proxy providers"),Locale.text("规则集合","Rule providers"),Locale.text("时区","Time zones")
     ];
     HorizontalLayout {
         Rectangle { width:188px; background:C.rail;
@@ -496,8 +511,9 @@ export component App inherits Window {
                 Nav {symbol:@image-url("../assets/itemicon/logs.svg"); label:Locale.text("日  志","Logs");active:root.page==5;select=>{root.go(5);}}
                 Nav {symbol:@image-url("../assets/itemicon/unlock.svg"); label:Locale.text("测  试","Tests");active:root.page==6 || root.page==8;select=>{root.go(8);}}
                 Nav {symbol:@image-url("../assets/itemicon/settings.svg"); label:Locale.text("设  置","Settings");active:root.page==7;select=>{root.go(7);}}
+                Nav {clock:true;label:Locale.text("时  区","Time zones");active:root.page==11;select=>{root.go(11);}}
                 Rectangle {vertical-stretch:1;}
-                Chart {height:48px; up:root.chart-up; down:root.chart-down;}
+                Chart {min-height:28px;preferred-height:48px;max-height:48px; up:root.chart-up; down:root.chart-down;}
                 for m in [{k:Locale.text("↑  上传","↑  Upload"),v:root.up,c:#ef974d},{k:Locale.text("↓  下载","↓  Download"),v:root.down,c:C.primary},{k:Locale.text("内核占用","Core memory"),v:root.memory,c:C.ink}]:HorizontalLayout {
                     height:22px; Note {text:m.k;} Label {text:m.v; color:m.c; horizontal-alignment:right; font-size:12px;}
                 }
@@ -526,7 +542,9 @@ export component App inherits Window {
                 if root.page==6 || root.page==8: Btn {label:root.page==6 ? Locale.text("解锁测试","Service tests") : Locale.text("延迟测试","Latency");pressed=>{root.go(root.page==6 ? 8 : 6);}}
                 if root.page==6 || root.page==8: Btn {label:root.testing ? Locale.text("停止测试","Stop tests") : Locale.text("测试全部","Test all");primary:true;active:root.online;pressed=>{root.action("test-all","","");}}
                 if root.page==7: Btn {label:Locale.text("打开配置目录","Open config folder");pressed=>{root.action("folder","","");}}
-                if root.page>0 && root.page!=7 && root.page!=8: Btn {label:Locale.text("刷新","Refresh");pressed=>{root.action("refresh","","");}}
+                if root.page==11 && !root.online: Btn {label:root.active-name=="" ? Locale.text("导入配置","Import profile") : Locale.text("启动内核","Start core");primary:true;pressed=>{root.power();}}
+                if root.page==11: Btn {label:Locale.text("安装与使用指南","Setup guide");pressed=>{root.action("zone-guide","","");}}
+                if root.page>0 && root.page!=7 && root.page!=8 && root.page!=11: Btn {label:Locale.text("刷新","Refresh");pressed=>{root.action("refresh","","");}}
             }
             if root.page==0: home:=ScrollView {
                 horizontal-scrollbar-policy:always-off;
@@ -685,11 +703,11 @@ export component App inherits Window {
                     Btn {label:Locale.text("导入","Import");primary:true;active:root.source-url!="";pressed=>{root.action("import",root.source-url,"");}}
                 }
             }
-            if root.page>0 && root.page!=7 && root.page!=2:HorizontalLayout {height:34px;spacing:10px;
+            if root.page>0 && root.page!=7 && root.page!=2 && root.page!=11:HorizontalLayout {height:34px;spacing:10px;
                 LineEdit {placeholder-text:root.page==1 ? Locale.text("搜索代理组或节点","Search proxy groups or proxies") : Locale.text("搜索","Search ") + root.titles[root.page]; text <=> root.query; edited(v)=>{root.action("filter",v,"");}}
                 Note {text:root.rows.length + Locale.text(" 项",root.rows.length==1 ? " item" : " items");}
             }
-            if root.page>0 && root.page!=7:Rectangle {
+            if root.page>0 && root.page!=7 && root.page!=11:Rectangle {
                 vertical-stretch:1;
                 if root.rows.length==0:Rectangle {
                     VerticalLayout {alignment:center; spacing:15px;
@@ -765,6 +783,111 @@ export component App inherits Window {
                                 if item.kind=="profile":Btn {label:Locale.text("更新","Update"); pressed=>{root.action("update",item.key,"");}}
                                 if item.kind=="profile":Btn {label:Locale.text("编辑","Edit"); pressed=>{root.action("edit",item.key,"");}}
                                 if item.kind=="profile":Btn {label:Locale.text("删除","Delete");danger:true; pressed=>{root.ask("remove",item.key,Locale.text("要删除配置「\{item.title}」的本地副本吗？","Delete the local copy of “\{item.title}”?"));}}
+                            }
+                        }
+                    }
+                }
+            }
+            if root.page==11: zones:=ScrollView {
+                horizontal-scrollbar-policy:always-off;
+                content-width:self.visible-width;
+                content-height:browser-card.height + 12px + launch-card.height;
+                browser-card:=Card {
+                    x:0px;y:0px;width:zones.visible-width - 10px;height:184px;
+                    PanelHead {title:Locale.text("浏览器扩展","Browser extension");shape:Symbols.globe;}
+                    HorizontalLayout {
+                        x:parent.width - 206px;y:0px;width:188px;height:55px;spacing:12px;
+                        Label {
+                            text:!root.zone-enabled ? Locale.text("已关闭","Off") :
+                                root.zone-ready ? Locale.text("监听中","Listening") : Locale.text("未就绪","Not ready");
+                            color:!root.zone-enabled ? C.sub : root.zone-ready ? C.good : C.amber;
+                            horizontal-alignment:right;font-size:13px;horizontal-stretch:1;
+                        }
+                        Toggle {on:root.zone-enabled;pressed=>{root.action("zone-toggle","","");}}
+                    }
+                    VerticalLayout {
+                        x:18px;y:64px;width:parent.width - 36px;height:108px;spacing:6px;
+                        Label {text:Locale.text("网页跟随代理出口时区","Match the page time zone to its proxy exit");font-weight:550;height:21px;}
+                        Note {
+                            wrap:word-wrap;
+                            text:Locale.text("开启后，将配对码粘贴到扩展。扩展会将浏览器类型、网站主机名和端口发给本机客户端，由客户端通过 IP.SB 查询出口时区。",
+                                "Paste the pairing code into the extension. It sends the browser type, site host and port to this app, which checks the exit time zone via IP.SB.");
+                        }
+                        HorizontalLayout {height:36px;spacing:10px;
+                            Note {text:"127.0.0.1:17987";horizontal-stretch:1;}
+                            Btn {label:Locale.text("重置配对码","Reset code");active:root.zone-enabled && root.zone-ready;
+                                pressed=>{root.ask("zone-rotate","",Locale.text("重置后，之前的配对码会失效。请在每个浏览器中重新配对。","Reset the pairing code? You'll need to pair each browser again."));}}
+                            Btn {label:Locale.text("复制配对码","Copy pairing code");primary:true;active:root.zone-enabled && root.zone-ready;
+                                pressed=>{root.action("zone-copy","","");}}
+                        }
+                    }
+                }
+                launch-card:=Card {
+                    x:0px;y:browser-card.height + 12px;width:browser-card.width;
+                    height:app-body.y + app-body.height + 14px;
+                    PanelHead {title:Locale.text("应用隔离启动","Isolated app launch");shape:Symbols.desktop;tint:C.good;}
+                    Btn {x:parent.width - self.width - 16px;y:11px;height:32px;
+                        label:Locale.text("添加应用","Add app");active:!root.zone-busy;pressed=>{root.action("zone-add","","");}}
+                    ChoiceRow {
+                        x:18px;y:58px;width:parent.width - 36px;label:Locale.text("启动时区","Time zone at launch");
+                        selected:root.manual-zone ? "manual" : "auto";
+                        options:[{label:Locale.text("跟随出口 IP","Use exit IP"),value:"auto"},{label:Locale.text("手动指定","Manual"),value:"manual"}];
+                        pick(value)=>{root.manual-zone=value=="manual";}
+                    }
+                    if root.manual-zone:HorizontalLayout {
+                        x:18px;y:114px;width:parent.width - 36px;height:34px;spacing:12px;
+                        Note {text:Locale.text("IANA 时区名称","IANA time zone");}
+                        LineEdit {text <=> root.zone-input;placeholder-text:"America/Los_Angeles";}
+                    }
+                    app-body:=Rectangle {
+                        x:18px;y:root.manual-zone ? 156px : 112px;width:parent.width - 36px;
+                        private property <bool> show-status:root.zone-busy || root.zone-status!="" || !root.online;
+                        private property <length> top:self.show-status ? 106px : 68px;
+                        height:self.top + max(1,root.zone-apps.length) * 64px;
+                        Note {
+                            x:0px;y:0px;width:parent.width;height:22px;
+                            text:root.manual-zone ? Locale.text("每次启动时应用指定时区。更改时区后，请重新启动应用。","Starts with the specified time zone. Relaunch the app to apply changes.") :
+                                Locale.text("启动前通过本机代理向 IP.SB 查询出口时区。切换节点后，请重新启动应用。","Checks IP.SB through the local proxy at launch. Relaunch the app after switching proxies.");
+                        }
+                        Note {
+                            x:0px;y:22px;width:parent.width;height:39px;wrap:word-wrap;
+                            text:Locale.text("时区、语言和代理仅对兼容应用生效。此功能不提供安全沙箱，也不会更改系统时区。",
+                                "Time zone, language and proxy support vary by app. This leaves the system time zone unchanged and does not provide a security sandbox.");
+                        }
+                        if app-body.show-status:Rectangle {
+                            y:66px;height:34px;background:C.tile;border-radius:6px;
+                            Label {x:10px;width:parent.width - 20px;font-size:13px;color:root.zone-busy ? C.primary : C.ink;
+                                text:root.zone-busy ? Locale.text("正在准备启动应用…","Preparing to launch…") :
+                                    !root.online ? Locale.text("请先启动内核，再启动应用。","Start the core before launching an app.") : root.zone-status;}
+                        }
+                        if root.zone-apps.length==0:Rectangle {
+                            y:app-body.top;height:64px;
+                            Rectangle {height:1px;y:0px;background:C.line;}
+                            Note {x:0px;width:parent.width;text:Locale.text("尚未添加应用。点击「添加应用」选择本机程序。","No apps yet. Choose “Add app” to select a local application.");horizontal-alignment:center;}
+                        }
+                        for app[i] in root.zone-apps:Rectangle {
+                            y:app-body.top + i * 64px;height:64px;
+                            Rectangle {height:1px;y:0px;background:C.line;}
+                            HorizontalLayout {spacing:12px;
+                                VerticalLayout {padding-top:9px;padding-bottom:9px;horizontal-stretch:1;
+                                    Label {text:app.title;font-weight:600;}
+                                    Note {text:app.detail;}
+                                }
+                                Btn {
+                                    label:Locale.text("移除","Remove");active:!root.zone-busy;
+                                    pressed=>{root.ask("zone-remove",app.key,Locale.text("从列表中移除「\{app.title}」？应用本身和数据将保留。","Remove “\{app.title}” from this list? Its files and data will be kept."));}
+                                }
+                                Btn {
+                                    label:Locale.text("启动","Launch");primary:true;
+                                    active:root.online && !root.zone-busy && (!root.manual-zone || root.zone-input!="");
+                                    pressed=>{
+                                        root.launch-english=false;
+                                        root.launch-zone=root.manual-zone ? root.zone-input : "";
+                                        root.ask("zone-launch",app.key,Locale.text(
+                                            "启动「\{app.title}」？\n时区为 " + (root.manual-zone ? root.launch-zone : "出口 IP 所在时区") + "，代理地址为 127.0.0.1:\{root.port}。只启动你信任的应用。",
+                                            "Launch “\{app.title}”?\nUse " + (root.manual-zone ? root.launch-zone : "the exit IP time zone") + " and proxy 127.0.0.1:\{root.port}. Only launch apps you trust."));
+                                    }
+                                }
                             }
                         }
                     }
@@ -853,7 +976,35 @@ export component App inherits Window {
             }
         }
     }
-    if root.confirm-kind!="":Rectangle {
+    if root.confirm-kind=="zone-launch":Rectangle {
+        background:#0006; TouchArea {}
+        Card {width:554px;height:334px;
+            VerticalLayout {padding:22px;spacing:9px;
+                Heading {text:Locale.text("隔离启动应用","Launch isolated app");height:24px;}
+                Label {text:root.confirm-text;wrap:word-wrap;}
+                Rectangle {height:60px;background:C.soft;border-radius:7px;
+                    Label {x:12px;width:parent.width - 24px;wrap:word-wrap;font-weight:650;
+                        text:Locale.text("整个应用的所有窗口和页面将统一使用同一时区。系统时区保持不变。",
+                            "One time zone applies to all windows and pages of this app. Your system time zone stays unchanged.");}
+                }
+                ChoiceRow {
+                    label:Locale.text("本次启动语言","Language for this launch");
+                    selected:root.launch-english ? "en" : "system";
+                    options:[{label:Locale.text("跟随系统","System"),value:"system"},{label:"English",value:"en"}];
+                    pick(value)=>{root.launch-english=value=="en";}
+                }
+                Note {wrap:word-wrap;height:34px;
+                    text:Locale.text("时区、语言和代理设置仅对兼容的应用生效。隔离启动不提供安全沙箱。",
+                        "Time zone, language and proxy support vary by app. Isolated launch does not provide a security sandbox.");}
+                HorizontalLayout {alignment:end;spacing:10px;height:34px;
+                    Btn {label:Locale.text("取消","Cancel");pressed=>{root.confirm-kind="";}}
+                    Btn {label:Locale.text("启动","Launch");primary:true;active:root.online && !root.zone-busy;
+                        pressed=>{root.action(root.launch-english ? "zone-launch-en" : "zone-launch",root.confirm-id,root.launch-zone);root.confirm-kind="";}}
+                }
+            }
+        }
+    }
+    if root.confirm-kind!="" && root.confirm-kind!="zone-launch":Rectangle {
         background:#0006; TouchArea {}
         Card {width:Locale.english ? 488px : 448px;height:Locale.english ? 208px : 186px;
             VerticalLayout {padding:22px;spacing:15px;

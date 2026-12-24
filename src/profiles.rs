@@ -65,7 +65,7 @@ fn store(dir: &Path) -> Result<PathBuf> {
 
 // Create under a fresh name in the destination directory. Both profile metadata
 // and YAML can contain tokens. Never truncate the valid copy on a failed write.
-fn write_private(file: &Path, data: &[u8]) -> Result<()> {
+pub(crate) fn write_private(file: &Path, data: &[u8]) -> Result<()> {
     let temp = file.with_extension(format!("{:032x}.tmp", rand::random::<u128>()));
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
@@ -536,6 +536,81 @@ fn isolate_providers(root: &mut Mapping, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+// Only a tagged HTTPS lookup to IP.SB uses this sub-rule. Ordinary requests
+// fall through to the user's original rules. No public DNS/listener is added.
+pub(crate) fn probe_user(node: &str) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut id = DefaultHasher::new();
+    node.hash(&mut id);
+    format!("cvs-tz-{:016x}", id.finish())
+}
+
+fn probe_rules(root: &mut Mapping) {
+    const NAME: &str = "CVS-EXIT-TIME-ZONE";
+    if root
+        .get("sub-rules")
+        .is_some_and(|v| !v.is_mapping() || v.get(NAME).is_some())
+        || root.get("rules").is_some_and(|v| !v.is_sequence())
+    {
+        return;
+    }
+    let mut seen = HashSet::new();
+    let mut entries = vec![];
+    let providers = root
+        .get("proxy-providers")
+        .and_then(Value::as_mapping)
+        .is_some_and(|v| !v.is_empty());
+    for key in ["proxies", "proxy-groups"] {
+        if key == "proxy-groups" && !providers {
+            break;
+        }
+        for item in root
+            .get(key)
+            .and_then(Value::as_sequence)
+            .into_iter()
+            .flatten()
+        {
+            let Some(name) = item["name"].as_str() else {
+                continue;
+            };
+            if name.is_empty()
+                || name.trim() != name
+                || name.len() > 512
+                || name.contains([',', '\r', '\n'])
+                || name.chars().any(char::is_control)
+                || matches!(
+                    item["type"].as_str(),
+                    Some("direct" | "reject" | "pass" | "dns" | "reject-drop")
+                )
+            {
+                continue;
+            }
+            let user = probe_user(name);
+            if entries.len() >= 4096 || !seen.insert(user.clone()) {
+                continue;
+            }
+            entries.push(Value::String(format!("IN-USER,{user},{name}")));
+        }
+    }
+    if entries.is_empty() {
+        return;
+    }
+    root.entry("sub-rules".into())
+        .or_insert_with(|| Value::Mapping(Mapping::new()))[NAME] = Value::Sequence(entries);
+    if let Some(rules) = root
+        .entry("rules".into())
+        .or_insert_with(|| Value::Sequence(vec![]))
+        .as_sequence_mut()
+    {
+        rules.insert(
+            0,
+            Value::String(format!(
+                "SUB-RULE,(AND,((DOMAIN,api.ip.sb),(DST-PORT,443))),{NAME}"
+            )),
+        );
+    }
+}
+
 pub fn prepare(
     dir: &Path,
     id: &str,
@@ -629,6 +704,7 @@ pub fn prepare(
         .or_insert_with(|| Value::Sequence(vec!["any:53".into()]));
     root.insert("tun".into(), Value::Mapping(tun));
     isolate_providers(root, &dir.canonicalize()?)?;
+    probe_rules(root);
     let result = dir.join("runtime.yaml");
     let yaml = serde_yaml::to_string(root).map_err(|_| {
         anyhow!(tr!(
@@ -664,6 +740,49 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn probe_rules_are_scoped_and_preserve_user_configuration() -> Result<()> {
+        let mut cfg: Mapping = serde_yaml::from_str(
+            r#"
+proxies:
+  - {name: 'A / 线路', type: http}
+  - {name: bypass, type: direct}
+  - {name: 'bad,rule', type: http}
+proxy-providers: {remote: {type: file}}
+proxy-groups:
+  - {name: chosen, type: select, use: [remote]}
+sub-rules:
+  local: [MATCH]
+rules:
+  - DOMAIN,api.ip.sb,DIRECT
+  - MATCH,chosen
+"#,
+        )?;
+        let before = cfg.clone();
+        probe_rules(&mut cfg);
+        assert_eq!(cfg["sub-rules"]["local"], before["sub-rules"]["local"]);
+        let rule = cfg["rules"][0].as_str().unwrap();
+        assert!(rule.contains("DOMAIN,api.ip.sb") && rule.contains("DST-PORT,443"));
+        assert_eq!(
+            cfg["rules"].as_sequence().unwrap()[1..],
+            before["rules"].as_sequence().unwrap()[..]
+        );
+        let entries = cfg["sub-rules"]["CVS-EXIT-TIME-ZONE"]
+            .as_sequence()
+            .unwrap();
+        assert_eq!(entries.len(), 2);
+        for (i, name) in ["A / 线路", "chosen"].iter().enumerate() {
+            assert_eq!(
+                entries[i].as_str().unwrap(),
+                format!("IN-USER,{},{name}", probe_user(name))
+            );
+        }
+        let once = cfg.clone();
+        probe_rules(&mut cfg);
+        assert_eq!(cfg, once);
+        Ok(())
     }
 
     #[test]

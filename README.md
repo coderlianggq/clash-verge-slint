@@ -39,9 +39,13 @@ Choose an installer from [GitHub Releases](https://github.com/coderlianggq/clash
 | --- | --- | --- |
 | Windows 10 or later · x64 | `Windows-x64-Setup.exe` | Choose English or Simplified Chinese in the installer. A desktop shortcut is selected by default. Approve the administrator prompt to install the on-demand TUN service. |
 | macOS · Apple Silicon | `macOS-arm64.dmg` | Open the disk image and drag Clash Verge Slint into Applications. Launch it from there. |
-| Linux · Ubuntu / Debian x86_64 | `linux-amd64.deb` | In the download directory, run `sudo apt install ./Clash-Verge-Slint-0.1.1-linux-amd64.deb`. |
+| Linux · Ubuntu / Debian x86_64 | `linux-amd64.deb` | In the download directory, run `sudo apt install ./Clash-Verge-Slint-0.1.2-linux-amd64.deb`. |
 
 If another client manages your system proxy or TUN device, turn those features off and exit that client before switching.
+
+### Browser extensions
+
+The optional browser companion ships separately. On Windows, macOS or Linux, download the ZIP matching your desktop version and browser. Choose the filename ending in `Chromium.zip` for Chrome or Edge 125+ and `Firefox.zip` for Firefox 140+. [Extract and load the extension](./extension/README.md) before pairing.
 
 ## Language
 
@@ -54,7 +58,16 @@ The app follows your system language by default. It uses Simplified Chinese for 
 3. Enable **System proxy** for compatible applications. To route just one application, point its HTTP or SOCKS proxy at `127.0.0.1:17897`. Linux system proxy integration uses GNOME settings.
 4. For TUN routing, enable **TUN mode**. Windows starts the installed service on demand. macOS and Linux request system authorization for a temporary network helper. Turning TUN off restores the ordinary core. Existing connections may briefly reconnect.
 
+**System proxy** and **TUN mode** switches now take effect without a second confirmation in the app. You may still see an authorization prompt from your operating system.
+
 Reopen the window from the tray or launch the application again. To stop the core and close the tray, choose **Quit** in Settings. A Linux desktop needs StatusNotifier support to show the tray icon and a polkit agent to display the TUN prompt.
+
+## Time zones in v0.1.2
+
+Open [**Time zones**](./docs/time-zones.md) with the core running. Both options leave the system time zone unchanged.
+
+- **Browser extension** — Route browser traffic through Mihomo. Enable the extension helper, choose **Copy pairing code**, paste it into the extension and select **Pair & enable**. The extension checks the main page’s active route and requests the exit time zone. It leaves browser and website languages unchanged. Early scripts may see the default or previous time zone. Firefox adjusts date formatting only. See [browser limitations](./extension/README.md#what-to-expect).
+- [**Isolated app launch**](./docs/isolated.md) — Choose **Add app**, select **Use exit IP** or enter a time zone manually, then choose **Launch**. The confirmation offers **System** (default) or **English** for this launch. The time zone applies to the whole compatible app instance. Relaunch after switching nodes. This feature does not provide a security sandbox.
 
 ## Features
 
@@ -77,7 +90,7 @@ cargo test --workspace --release --locked
 
 The desktop executable is named `verge-slint`. To run the proxy, place the matching Mihomo binary alongside it as `verge-mihomo` (`verge-mihomo.exe` on Windows). The [build guide](./docs/build.md) covers core downloads, integration tests and packaging. Windows service builds are described in the [installer guide](./scripts/setup-windows.md).
 
-Pushing a matching `vX.Y.Z` tag or running the [Release workflow](./.github/workflows/release.yml) from the default branch builds and tests all three installers, generates SHA-256 checksums and publishes a GitHub Release.
+Pushing a matching `vX.Y.Z` tag or running the [Release workflow](./.github/workflows/release.yml) from the default branch builds and tests all three desktop installers and both browser extension ZIPs, generates SHA-256 checksums and publishes a GitHub Release.
 
 ## Credits and license
 

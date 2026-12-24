@@ -40,6 +40,14 @@ fn proxy_resolver(port: u16) -> impl Fn(&str) -> io::Result<Vec<SocketAddr>> {
 }
 
 fn get(port: u16, url: &str) -> Result<ureq::Response> {
+    routed_get(port, url, None)
+}
+
+fn routed_get(
+    port: u16,
+    url: &str,
+    probe: Option<(String, std::sync::Arc<crate::zones::VerifiedTls>)>,
+) -> Result<ureq::Response> {
     ensure!(
         port != 0,
         tr!(
@@ -47,9 +55,16 @@ fn get(port: u16, url: &str) -> Result<ureq::Response> {
             "Start the core and check the mixed port."
         )
     );
-    let proxy = ureq::Proxy::new(format!("http://127.0.0.1:{port}"))
+    let mut builder = ureq::AgentBuilder::new();
+    let address = if let Some((tag, tls)) = probe {
+        builder = builder.tls_connector(tls);
+        format!("http://{tag}:lookup@127.0.0.1:{port}")
+    } else {
+        format!("http://127.0.0.1:{port}")
+    };
+    let proxy = ureq::Proxy::new(address)
         .map_err(|_| anyhow!(tr!("混合端口无效", "Invalid mixed port.")))?;
-    let agent = ureq::AgentBuilder::new()
+    let agent = builder
         .try_proxy_from_env(false)
         .proxy(proxy)
         .resolver(proxy_resolver(port))
@@ -185,6 +200,15 @@ fn parse_ip(reader: impl Read) -> Result<IpInfo> {
         timezone: display(&raw["timezone"]),
         coordinates,
     })
+}
+
+pub fn routed_zone(
+    port: u16,
+    tag: String,
+    tls: std::sync::Arc<crate::zones::VerifiedTls>,
+) -> Result<String> {
+    let res = routed_get(port, GEO_URL, Some((tag, tls)))?;
+    Ok(parse_ip(res.into_reader())?.timezone)
 }
 
 pub fn ip_info(port: u16) -> Result<IpInfo> {

@@ -5,11 +5,11 @@ use slint::{
     platform::{PointerEventButton, WindowEvent},
 };
 thread_local! {
-    static TUN_ACTION: RefCell<String> = const { RefCell::new(String::new()) };
+    static RECORDED_ACTION: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-pub fn record_tun_action(op: &str) {
-    TUN_ACTION.with_borrow_mut(|action| *action = op.to_owned());
+pub fn record_action(op: &str) {
+    RECORDED_ACTION.with_borrow_mut(|action| *action = op.to_owned());
 }
 
 fn panel() -> Option<App> {
@@ -157,15 +157,31 @@ fn step(dir: PathBuf, i: usize) {
                     let p = panel().unwrap();
                     assert!(!p.get_tun());
                     let windows = p.get_windows_tun();
-                    p.set_windows_tun(true);
-                    for (on, op) in [(false, "tun-start"), (true, "tun-stop")] {
-                        p.set_tun(on);
-                        click(550., 309.);
-                        TUN_ACTION.with_borrow_mut(|action| assert_eq!(std::mem::take(action), op));
-                        assert!(p.get_confirm_kind().is_empty());
-                        eprintln!("Windows toggle dispatched {op} without a dialog");
+                    for is_windows in [false, true] {
+                        p.set_windows_tun(is_windows);
+                        for (on, op) in [(false, "tun-start"), (true, "tun-stop")] {
+                            p.set_tun(on);
+                            click(550., 309.);
+                            RECORDED_ACTION
+                                .with_borrow_mut(|action| assert_eq!(std::mem::take(action), op));
+                            assert!(p.get_confirm_kind().is_empty());
+                            eprintln!(
+                                "Toggle dispatched {op} without a dialog, Windows={is_windows}"
+                            );
+                        }
                     }
                     p.set_tun(false);
+                    for enabled in [false, true] {
+                        p.set_system_on(enabled);
+                        click(550., 269.);
+                        RECORDED_ACTION
+                            .with_borrow_mut(|action| assert_eq!(std::mem::take(action), "system"));
+                        assert!(p.get_confirm_kind().is_empty());
+                        eprintln!(
+                            "System proxy toggle dispatched immediately, previously on={enabled}"
+                        );
+                    }
+                    p.set_system_on(false);
                     p.set_windows_tun(windows);
                     click(90., 140.);
                 }
@@ -261,6 +277,11 @@ fn step(dir: PathBuf, i: usize) {
                 }
                 19 => {
                     snap(&dir, "19-rule-sets");
+                    click(90., 484.);
+                }
+                20 => {
+                    assert_eq!(panel().unwrap().get_page(), 11);
+                    snap(&dir, "20-zones");
                     dispatch("quit".into(), "".into(), "".into());
                     return;
                 }

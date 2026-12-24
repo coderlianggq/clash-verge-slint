@@ -14,6 +14,7 @@ mod elevation;
 mod elevation;
 mod engine;
 mod home;
+mod isolated;
 mod metrics;
 mod mihomo;
 #[cfg(windows)]
@@ -31,6 +32,7 @@ mod trusted_core;
 mod tun_config;
 #[cfg(unix)]
 mod tun_ipc;
+mod zones;
 slint::include_modules!();
 
 use anyhow::{Context, Result};
@@ -83,8 +85,11 @@ fn dialog_error(message: &str) {
 }
 fn dispatch(op: SharedString, a: SharedString, b: SharedString) {
     #[cfg(feature = "qa")]
-    if op == "tun-start" || op == "tun-stop" {
-        qa::record_tun_action(op.as_str());
+    if matches!(
+        op.as_str(),
+        "tun-start" | "tun-stop" | "system" | "zone-launch" | "zone-launch-en"
+    ) {
+        qa::record_action(op.as_str());
         return;
     }
     #[cfg(feature = "qa")]
@@ -95,13 +100,34 @@ fn dispatch(op: SharedString, a: SharedString, b: SharedString) {
             | "ip-refresh"
             | "ip-auto"
             | "ip-tick"
-            | "system"
             | "test"
             | "test-group"
             | "test-all"
             | "service"
             | "autostart"
     ) {
+        return;
+    }
+    if op == "zone-add" {
+        let picker = rfd::FileDialog::new().set_title(tr!("选择本机应用", "Choose a local app"));
+        #[cfg(windows)]
+        let picker = picker.add_filter("Applications", &["exe"]);
+        #[cfg(target_os = "macos")]
+        let picker = picker
+            .set_directory("/Applications")
+            .add_filter("Applications", &["app"]);
+        if let Some(path) = picker.pick_file() {
+            with_ui(|ui| {
+                if let Some(s) = path.to_str() {
+                    send(&ui.tx, "zone-add", s, "")
+                } else {
+                    ui.note(
+                        tr!("不支持该路径编码", "Unsupported path encoding.").into(),
+                        true,
+                    );
+                }
+            });
+        }
         return;
     }
     if op == "file" || op == "migrate" {
@@ -139,7 +165,7 @@ fn dispatch(op: SharedString, a: SharedString, b: SharedString) {
                 dialog_error(&e.to_string())
             }
         }
-        "folder" => {
+        "folder" | "zone-guide" => {
             let cmd = if cfg!(windows) {
                 "explorer"
             } else if cfg!(target_os = "macos") {
@@ -147,8 +173,15 @@ fn dispatch(op: SharedString, a: SharedString, b: SharedString) {
             } else {
                 "xdg-open"
             };
+            let target = if op == "zone-guide" {
+                std::ffi::OsStr::new(
+                    "https://github.com/coderlianggq/clash-verge-slint/blob/v0.1.2/docs/time-zones.md",
+                )
+            } else {
+                ui.dir.as_os_str()
+            };
             if std::process::Command::new(cmd)
-                .arg(&ui.dir)
+                .arg(target)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
@@ -156,10 +189,14 @@ fn dispatch(op: SharedString, a: SharedString, b: SharedString) {
                 .is_err()
             {
                 ui.note(
-                    tr!(
-                        "无法打开配置目录",
-                        "Could not open the configuration folder."
-                    )
+                    if op == "zone-guide" {
+                        tr!("无法打开时区指南", "Could not open the time zone guide.")
+                    } else {
+                        tr!(
+                            "无法打开配置目录",
+                            "Could not open the configuration folder."
+                        )
+                    }
                     .into(),
                     true,
                 );
@@ -239,6 +276,30 @@ impl Desktop {
                 p.global::<Locale>().set_english(s.english);
             }
             p.set_language(s.cfg.language.key().into());
+            p.set_zone_enabled(s.cfg.zone_enabled);
+            p.set_zone_ready(s.zone_ready);
+            p.set_zone_busy(s.zone_busy);
+            p.set_zone_status(s.zone_status.into());
+            if p.get_page() == 11 {
+                p.set_zone_apps(model(
+                    s.cfg
+                        .zone_apps
+                        .iter()
+                        .map(|path| {
+                            let name = std::path::Path::new(path)
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or(path);
+                            Row {
+                                key: path.as_str().into(),
+                                title: name.into(),
+                                detail: path.as_str().into(),
+                                ..Default::default()
+                            }
+                        })
+                        .collect(),
+                ));
+            }
             p.set_service_mode(s.service_mode.into());
             p.set_sort_delay(s.sort_delay);
             p.set_system_on(s.system);
@@ -300,6 +361,20 @@ fn deliver(event: Event) {
             let _ = slint::quit_event_loop();
         }
         Event::State(s) => ui.update(s),
+        Event::Pairing(key) => match copy_text(key) {
+            Ok(()) => ui.note(
+                tr!(
+                    "配对码已复制，请粘贴到扩展",
+                    "Pairing code copied. Paste it into the extension."
+                )
+                .into(),
+                false,
+            ),
+            Err(_) => ui.note(
+                tr!("无法访问剪贴板", "Could not access the clipboard.").into(),
+                true,
+            ),
+        },
         Event::Note(note, error) => {
             if error && ui.panel.is_none() {
                 let _ = ui.open(0);

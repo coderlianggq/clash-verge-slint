@@ -27,7 +27,7 @@ Var DesktopOption
 !define OLD_DESKTOP_LINK "$DESKTOP\Verge Slint.lnk"
 
 !define PRODUCT "Clash Verge Slint"
-!define VERSION "0.1.1"
+!define VERSION "0.1.2"
 !define SERVICE "clash_verge_service_slint"
 !define CORE_SHA256 "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27"
 ; Preserve the local preview install path and logon key when upgrading.
